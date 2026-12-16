@@ -1,0 +1,25 @@
+title = "TricklePay contracts gitleaks config"
+
+[extend]
+useDefault = true
+
+# Stellar secret seeds (56-character StrKey starting with S) used by
+# `stellar keys` identities in scripts/deploy.sh and the deployment docs.
+[[rules]]
+id = "stellar-secret-key"
+description = "Stellar secret seed"
+regex = '''\bS[A-D][A-Z2-7]{54}\b'''
+entropy = 3.5
+keywords = ["s"]
+tags = ["key", "stellar"]
+
+# Placeholders in README.md and docs/ are not secrets.
+[[allowlists]]
+description = "Documentation placeholders"
+regexTarget = "match"
+regexes = [
+  # Angle-bracket placeholders, e.g. <YOUR_SECRET_KEY_OR_IDENTITY>.
+  '''<[A-Z_]+>''',
+  # Zero-padded example StrKeys and XDR topics, e.g. CAAAA...BSC4.
+  '''[CGS]A{30,}[A-Z2-7]*''',
+]
