@@ -1,6 +1,7 @@
 # TricklePay Contracts
 
 [![CI](https://github.com/TricklePay/tricklepay-contracts/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TricklePay/tricklepay-contracts/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/TricklePay/tricklepay-contracts/badge)](https://scorecard.dev/viewer/?uri=github.com/TricklePay/tricklepay-contracts)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Soroban smart contracts for TricklePay, a token streaming protocol on Stellar.
