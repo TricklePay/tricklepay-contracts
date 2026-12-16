@@ -3,7 +3,7 @@
 WASM_TARGET := wasm32v1-none
 WASM := target/$(WASM_TARGET)/release/tricklepay_stream.wasm
 
-.PHONY: all check build wasm test fmt fmt-check lint audit clean deploy check-manifest check-markdown-links test-markdown-links snapshot help docs check-release-overflow test-release-overflow test-deployment-scripts test-diff-interface install-hooks
+.PHONY: all check build wasm test fmt fmt-check lint audit clean deploy check-manifest check-markdown-links test-markdown-links snapshot help docs check-release-overflow test-release-overflow test-deployment-scripts test-diff-interface install-hooks typos machete
 
 # help is the default target; running plain `make` lists available targets.
 .DEFAULT_GOAL := help
@@ -133,6 +133,14 @@ audit: ## Audit dependencies for known vulnerabilities.
 
 deny: ## Check licenses, bans, and sources with cargo-deny.
 	cargo deny check
+
+typos: ## Check spelling in code, comments and Markdown (config in _typos.toml).
+	@command -v typos >/dev/null 2>&1 || { echo "Error: typos is required. Install a prebuilt binary from https://github.com/crate-ci/typos/releases or run 'cargo install typos-cli'." >&2; exit 1; }
+	typos
+
+machete: ## Report dependencies that no source file uses.
+	@command -v cargo-machete >/dev/null 2>&1 || { echo "Error: cargo-machete is required. Install a prebuilt binary from https://github.com/bnjbvr/cargo-machete/releases or run 'cargo install cargo-machete'." >&2; exit 1; }
+	cargo machete
 
 clean: ## Remove build artifacts.
 	cargo clean
