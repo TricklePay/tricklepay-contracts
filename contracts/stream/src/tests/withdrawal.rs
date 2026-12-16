@@ -1644,3 +1644,54 @@ fn withdraw_to_on_cancelled_stream_pays_up_to_frozen_vested_balance() {
     assert_eq!(t.token.balance(&t.contract.address), 0);
     assert_eq!(t.contract.withdrawable(&id), 0);
 }
+
+#[test]
+fn withdraw_to_destination_equals_sender_succeeds() {
+    // Only the stream contract's own address is rejected as a `withdraw_to`
+    // destination; paying vested tokens back to the stream's sender is allowed.
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+    let id = t.open_default_stream(1_000);
+    assert_eq!(t.token.balance(&t.sender), 0);
+
+    t.set_time(600); // 500 vested
+    let withdrawn = t.contract.withdraw_to(&id, &t.sender, &300);
+    assert_eq!(withdrawn, 300);
+    assert_eq!(t.token.balance(&t.sender), 300);
+    assert_eq!(t.token.balance(&t.recipient), 0);
+    assert_eq!(t.token.balance(&t.contract.address), 700);
+    assert_eq!(t.contract.get_stream(&id).withdrawn, 300);
+    assert_eq!(t.contract.withdrawable(&id), 200);
+}
+
+#[test]
+fn withdraw_to_destination_equals_token_contract_succeeds_and_emits_event() {
+    use soroban_sdk::Event;
+
+    use crate::events::Withdrawn;
+
+    // Only the stream contract's own address is rejected as a `withdraw_to`
+    // destination; sending vested tokens to the token contract address is
+    // accepted and recorded as `destination` on the `Withdrawn` event.
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+    let id = t.open_default_stream(1_000);
+
+    t.set_time(600); // 500 vested
+    let withdrawn = t.contract.withdraw_to(&id, &t.token_address, &300);
+    assert_eq!(withdrawn, 300);
+    t.assert_latest_stream_event_topics(
+        Withdrawn {
+            recipient: t.recipient.clone(),
+            id,
+            amount: 300,
+            destination: t.token_address.clone(),
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    );
+    assert_eq!(t.token.balance(&t.token_address), 300);
+    assert_eq!(t.token.balance(&t.recipient), 0);
+    assert_eq!(t.token.balance(&t.contract.address), 700);
+    assert_eq!(t.contract.get_stream(&id).withdrawn, 300);
+    assert_eq!(t.contract.withdrawable(&id), 200);
+}
