@@ -1,0 +1,10 @@
+# Accepted zizmor findings for TricklePay GitHub Actions workflows.
+# Every entry below must include a comment explaining why the finding is accepted.
+rules:
+  dangerous-triggers:
+    ignore:
+      # Reason: pr-safety-check.yml intentionally uses pull_request_target so
+      # pull requests are always checked against the default branch's trusted
+      # copy of the workflow; it never checks out or executes PR code and only
+      # reads PR files and commits through the GitHub REST API.
+      - pr-safety-check.yml
