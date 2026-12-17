@@ -444,9 +444,7 @@ impl StreamContract {
     /// `Withdrawn` event. The batch accepts at most
     /// [`MAX_BATCH_SIZE`] ids.
     pub fn withdraw_many(env: Env, ids: Vec<u64>) -> Result<Vec<i128>, StreamError> {
-        if ids.len() > MAX_BATCH_SIZE {
-            return Err(StreamError::BatchTooLarge);
-        }
+        check_batch_size(&ids)?;
 
         let now = env.ledger().timestamp();
         let mut authorized_recipients = Vec::new(&env);
@@ -456,17 +454,7 @@ impl StreamContract {
         for id in ids {
             let mut stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
 
-            let mut already_authorized = false;
-            for recipient in authorized_recipients.iter() {
-                if recipient == stream.recipient {
-                    already_authorized = true;
-                    break;
-                }
-            }
-            if !already_authorized {
-                stream.recipient.require_auth();
-                authorized_recipients.push_back(stream.recipient.clone());
-            }
+            authorize_recipient_once(&mut authorized_recipients, &stream.recipient);
 
             let vested = stream.vested_amount(now);
             let amount = vesting::withdrawable_amount(vested, stream.withdrawn);
@@ -793,9 +781,7 @@ impl StreamContract {
     /// [`StreamError::BatchTooLarge`] when the limit is exceeded. It does not
     /// change storage or publish events.
     pub fn get_streams(env: Env, ids: Vec<u64>) -> Result<Vec<Option<Stream>>, StreamError> {
-        if ids.len() > MAX_BATCH_SIZE {
-            return Err(StreamError::BatchTooLarge);
-        }
+        check_batch_size(&ids)?;
 
         let mut streams = Vec::new(&env);
         for id in ids {
@@ -836,9 +822,7 @@ impl StreamContract {
     /// [`StreamError::BatchTooLarge`] when the limit is exceeded. It does not
     /// change storage or publish events.
     pub fn withdrawable_many(env: Env, ids: Vec<u64>) -> Result<Vec<i128>, StreamError> {
-        if ids.len() > MAX_BATCH_SIZE {
-            return Err(StreamError::BatchTooLarge);
-        }
+        check_batch_size(&ids)?;
 
         let now = env.ledger().timestamp();
         let mut amounts = Vec::new(&env);
@@ -985,6 +969,30 @@ fn withdraw_with(
     events::publish_withdrawn(env, &stream.recipient, id, amount, &stream.recipient);
 
     Ok(amount)
+}
+
+/// Reject a batch of stream ids larger than [`MAX_BATCH_SIZE`].
+fn check_batch_size(ids: &Vec<u64>) -> Result<(), StreamError> {
+    if ids.len() > MAX_BATCH_SIZE {
+        return Err(StreamError::BatchTooLarge);
+    }
+    Ok(())
+}
+
+/// Require authorization from `recipient` if not yet present in
+/// `authorized_recipients`, recording it so repeated occurrences in the same
+/// batch authorize only once.
+pub(crate) fn authorize_recipient_once(
+    authorized_recipients: &mut Vec<Address>,
+    recipient: &Address,
+) {
+    for seen in authorized_recipients.iter() {
+        if seen == *recipient {
+            return;
+        }
+    }
+    recipient.require_auth();
+    authorized_recipients.push_back(recipient.clone());
 }
 
 /// Move `amount` of `token` from `from` to `to`.

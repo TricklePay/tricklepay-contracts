@@ -648,3 +648,90 @@ fn withdraw_many_records_single_auth_per_distinct_recipient() {
     assert_eq!(auth_b_count, 1, "distinct recipient should authorize once");
     assert_eq!(auths.len(), 2);
 }
+
+#[soroban_sdk::contract]
+struct RecipientAuthHarness;
+
+#[soroban_sdk::contractimpl]
+impl RecipientAuthHarness {
+    pub fn check_sequence(
+        env: soroban_sdk::Env,
+        preset: soroban_sdk::Vec<soroban_sdk::Address>,
+        candidates: soroban_sdk::Vec<soroban_sdk::Address>,
+    ) -> soroban_sdk::Vec<soroban_sdk::Address> {
+        let mut authorized = preset;
+        for candidate in candidates {
+            crate::contract::authorize_recipient_once(&mut authorized, &candidate);
+        }
+        let _ = env;
+        authorized
+    }
+}
+
+/// Unit test for `authorize_recipient_once`: authorizes each distinct address
+/// once, preserves first-seen order in the tracking vector, and skips
+/// `require_auth` when an address is already present.
+#[test]
+fn authorize_recipient_once_deduplicates_and_authorizes_each_recipient_once() {
+    let env = soroban_sdk::Env::default();
+    env.mock_all_auths();
+
+    let harness_id = env.register(RecipientAuthHarness, ());
+    let harness = RecipientAuthHarnessClient::new(&env, &harness_id);
+
+    let recipient_a = soroban_sdk::Address::generate(&env);
+    let recipient_b = soroban_sdk::Address::generate(&env);
+
+    let authorized = harness.check_sequence(
+        &soroban_sdk::Vec::new(&env),
+        &soroban_sdk::vec![
+            &env,
+            recipient_a.clone(),
+            recipient_b.clone(),
+            recipient_a.clone(),
+            recipient_b.clone(),
+            recipient_a.clone(),
+        ],
+    );
+
+    assert_eq!(
+        authorized,
+        soroban_sdk::vec![&env, recipient_a.clone(), recipient_b.clone()]
+    );
+
+    let auths = env.auths();
+    assert_eq!(
+        auths
+            .iter()
+            .filter(|(addr, _)| addr == &recipient_a)
+            .count(),
+        1,
+        "recipient_a should be authorized once"
+    );
+    assert_eq!(
+        auths
+            .iter()
+            .filter(|(addr, _)| addr == &recipient_b)
+            .count(),
+        1,
+        "recipient_b should be authorized once"
+    );
+    assert_eq!(auths.len(), 2);
+
+    // When `recipient_a` is already in the tracking vector, no authorization
+    // check is performed even when no auth entries are mocked.
+    env.set_auths(&[]);
+    let unchanged = harness.check_sequence(
+        &soroban_sdk::vec![&env, recipient_a.clone()],
+        &soroban_sdk::vec![&env, recipient_a.clone()],
+    );
+    assert_eq!(unchanged, soroban_sdk::vec![&env, recipient_a]);
+
+    // An unseen recipient still requires authorization and fails without auth.
+    assert!(harness
+        .try_check_sequence(
+            &soroban_sdk::Vec::new(&env),
+            &soroban_sdk::vec![&env, recipient_b],
+        )
+        .is_err());
+}

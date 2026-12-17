@@ -381,3 +381,104 @@ fn topup_with_fee_on_transfer_token_credits_added_amount_and_causes_final_withdr
     assert_eq!(fee_token.balance(&recipient), 810);
     assert_eq!(contract.get_stream(&id).withdrawn, 900);
 }
+
+#[test]
+fn topup_preserves_stream_count_and_next_allocated_id() {
+    let t = StreamTest::setup(5_000);
+    t.set_time(100);
+
+    assert_eq!(t.contract.stream_count(), 0);
+    let first_id = t.open_default_stream(1_000);
+    assert_eq!(first_id, 0);
+    assert_eq!(t.contract.stream_count(), 1);
+
+    t.contract.topup_stream(&first_id, &500);
+    assert_eq!(t.contract.stream_count(), 1);
+
+    t.set_time(600);
+    t.contract.topup_stream(&first_id, &250);
+    assert_eq!(t.contract.stream_count(), 1);
+
+    let second_id = t.open_default_stream(1_000);
+    assert_eq!(second_id, 1);
+    assert_eq!(t.contract.stream_count(), 2);
+}
+
+#[test]
+fn rejected_topups_leave_stream_count_and_next_id_unchanged() {
+    let t = StreamTest::setup(MAX_AMOUNT + 5_000);
+    t.set_time(100);
+
+    let id = t.open_default_stream(1_000);
+    assert_eq!(id, 0);
+    assert_eq!(t.contract.stream_count(), 1);
+
+    // Invalid amounts (zero and negative).
+    assert_eq!(
+        t.contract.try_topup_stream(&id, &0),
+        Err(Ok(StreamError::InvalidAmount))
+    );
+    assert_eq!(t.contract.stream_count(), 1);
+
+    assert_eq!(
+        t.contract.try_topup_stream(&id, &-100),
+        Err(Ok(StreamError::InvalidAmount))
+    );
+    assert_eq!(t.contract.stream_count(), 1);
+
+    // Unknown stream id.
+    assert_eq!(
+        t.contract.try_topup_stream(&999, &500),
+        Err(Ok(StreamError::StreamNotFound))
+    );
+    assert_eq!(t.contract.stream_count(), 1);
+
+    // Exceeding MAX_AMOUNT.
+    assert_eq!(
+        t.contract.try_topup_stream(&id, &MAX_AMOUNT),
+        Err(Ok(StreamError::AmountTooLarge))
+    );
+    assert_eq!(t.contract.stream_count(), 1);
+
+    // Completed stream rejection.
+    t.set_time(1_100);
+    assert_eq!(
+        t.contract.try_topup_stream(&id, &500),
+        Err(Ok(StreamError::StreamAlreadyCompleted))
+    );
+    assert_eq!(t.contract.stream_count(), 1);
+
+    // Next created stream still receives the next sequential id (1), and
+    // rejecting a top-up after cancellation also leaves stream_count untouched.
+    let second_id = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &1_100,
+        &2_100,
+        &1_100,
+    );
+    assert_eq!(second_id, 1);
+    assert_eq!(t.contract.stream_count(), 2);
+
+    t.set_time(1_600);
+    assert_eq!(t.contract.cancel(&second_id), 500);
+    assert_eq!(
+        t.contract.try_topup_stream(&second_id, &200),
+        Err(Ok(StreamError::AlreadyCancelled))
+    );
+    assert_eq!(t.contract.stream_count(), 2);
+
+    let third_id = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &1_600,
+        &2_600,
+        &1_600,
+    );
+    assert_eq!(third_id, 2);
+    assert_eq!(t.contract.stream_count(), 3);
+}
