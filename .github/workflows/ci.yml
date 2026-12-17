@@ -94,7 +94,28 @@ jobs:
         run: cargo build --locked --release --target wasm32v1-none
 
       - name: Test
+        if: github.event_name != 'schedule'
         run: cargo test --locked
+
+      - name: Test with extended property cases
+        id: scheduled-property-tests
+        if: github.event_name == 'schedule'
+        env:
+          PROPTEST_CASES: "10000"
+        run: |
+          set -o pipefail
+          cargo test --locked 2>&1 | tee proptest-output.log
+
+      - name: Upload property test failure seeds
+        if: failure() && steps.scheduled-property-tests.outcome == 'failure'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: proptest-failure-seeds-${{ github.sha }}
+          path: |
+            proptest-output.log
+            **/proptest-regressions/**
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Lint shell scripts
         run: |
