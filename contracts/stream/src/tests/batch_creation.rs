@@ -362,3 +362,34 @@ fn create_streams_reports_the_first_failing_entry_in_input_order() {
     assert_eq!(result, Err(Ok(StreamError::InvalidTimeRange)));
     t.assert_nothing_happened(2_000);
 }
+
+/// Two payroll entries for the same recipient remain independent streams:
+/// both can be withdrawn, and cancelling one does not change the other.
+#[test]
+fn create_streams_allows_duplicate_recipients_without_shared_state() {
+    let t = StreamTest::setup(2_000);
+    t.set_time(START);
+
+    let mut entries = Vec::new(&t.env);
+    entries.push_back(entry(t.recipient.clone(), 1_000, START, END, START));
+    entries.push_back(entry(t.recipient.clone(), 1_000, START, END, START));
+    let ids = t
+        .contract
+        .create_streams(&t.sender, &t.token_address, &entries);
+
+    assert_eq!(ids.get(0), Some(0));
+    assert_eq!(ids.get(1), Some(1));
+
+    t.set_time(600);
+    assert_eq!(
+        t.contract.withdraw_many(&soroban_sdk::vec![&t.env, 0, 1]),
+        soroban_sdk::vec![&t.env, 500, 500]
+    );
+    assert_eq!(t.token.balance(&t.recipient), 1_000);
+
+    let second_before = t.contract.get_stream(&1);
+    t.contract.cancel(&0);
+    let second_after = t.contract.get_stream(&1);
+    assert_eq!(second_after, second_before);
+    assert!(!second_after.cancelled);
+}
