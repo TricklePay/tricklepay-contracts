@@ -7,6 +7,7 @@ use soroban_sdk::{
 };
 
 use crate::contract::{StreamContract, StreamContractClient};
+use crate::StreamInput;
 
 use super::helpers::StreamTest;
 
@@ -162,4 +163,95 @@ fn normal_token_withdraw_and_cancel_work() {
 
     // Verify no double-counting: contract balance is now zero.
     assert_eq!(t.token.balance(&t.contract.address), 0);
+}
+
+#[test]
+fn token_reentrancy_during_withdraw_to_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let stream_id = env.register(StreamContract, ());
+    let stream = StreamContractClient::new(&env, &stream_id);
+    let token_id = env.register(ReentrantToken, ());
+    let token = ReentrantTokenClient::new(&env, &token_id);
+    let sender = Address::generate(&env);
+    let recipient = Address::generate(&env);
+    let destination = Address::generate(&env);
+
+    env.ledger().set_timestamp(100);
+    let id = stream.create_stream(&sender, &recipient, &token_id, &1_000, &100, &1_100, &100);
+    token.set_reentrancy_target(&stream_id);
+    env.ledger().set_timestamp(600);
+
+    assert!(stream.try_withdraw_to(&id, &destination, &100).is_err());
+    assert_eq!(stream.get_stream(&id).withdrawn, 0);
+}
+
+#[test]
+fn token_reentrancy_during_withdraw_many_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let stream_id = env.register(StreamContract, ());
+    let stream = StreamContractClient::new(&env, &stream_id);
+    let token_id = env.register(ReentrantToken, ());
+    let token = ReentrantTokenClient::new(&env, &token_id);
+    let sender = Address::generate(&env);
+    let recipient = Address::generate(&env);
+
+    env.ledger().set_timestamp(100);
+    let id = stream.create_stream(&sender, &recipient, &token_id, &1_000, &100, &1_100, &100);
+    token.set_reentrancy_target(&stream_id);
+    env.ledger().set_timestamp(600);
+
+    assert!(stream
+        .try_withdraw_many(&soroban_sdk::vec![&env, id])
+        .is_err());
+    assert_eq!(stream.get_stream(&id).withdrawn, 0);
+}
+
+#[test]
+fn token_reentrancy_during_create_stream_is_rejected_without_state() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let stream_id = env.register(StreamContract, ());
+    let stream = StreamContractClient::new(&env, &stream_id);
+    let token_id = env.register(ReentrantToken, ());
+    let token = ReentrantTokenClient::new(&env, &token_id);
+    let sender = Address::generate(&env);
+    let recipient = Address::generate(&env);
+
+    env.ledger().set_timestamp(100);
+    token.set_reentrancy_target(&stream_id);
+    assert!(stream
+        .try_create_stream(&sender, &recipient, &token_id, &1_000, &100, &1_100, &100)
+        .is_err());
+    assert_eq!(stream.stream_count(), 0);
+}
+
+#[test]
+fn token_reentrancy_during_create_streams_is_rejected_without_state() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let stream_id = env.register(StreamContract, ());
+    let stream = StreamContractClient::new(&env, &stream_id);
+    let token_id = env.register(ReentrantToken, ());
+    let token = ReentrantTokenClient::new(&env, &token_id);
+    let sender = Address::generate(&env);
+    let recipient = Address::generate(&env);
+
+    env.ledger().set_timestamp(100);
+    token.set_reentrancy_target(&stream_id);
+    let entries = soroban_sdk::vec![
+        &env,
+        StreamInput {
+            recipient,
+            total_amount: 1_000,
+            start_time: 100,
+            end_time: 1_100,
+            cliff_time: 100,
+        },
+    ];
+    assert!(stream
+        .try_create_streams(&sender, &token_id, &entries)
+        .is_err());
+    assert_eq!(stream.stream_count(), 0);
 }

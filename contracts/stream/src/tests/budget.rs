@@ -71,6 +71,11 @@ const GET_STREAMS_20_CPU_CEILING: u64 = 1_200_000;
 const GET_STREAMS_20_MEM_CEILING: u64 = 650_000;
 const GET_STREAMS_20_READ_ENTRIES_CEILING: u32 = 25;
 
+/// Individual projection views should remain close to a single-stream read.
+const SINGLE_VIEW_CPU_CEILING: u64 = 100_000;
+const SINGLE_VIEW_MEM_CEILING: u64 = 60_000;
+const SINGLE_VIEW_READ_ENTRIES_CEILING: u32 = 3;
+
 /// `withdraw_many` at the maximum batch size, with one token transfer per stream.
 /// Measured: ~5,672,659 CPU instructions, ~1,347,808 memory bytes, 27 reads, 23 writes.
 const WITHDRAW_MANY_20_CPU_CEILING: u64 = 12_000_000;
@@ -197,6 +202,48 @@ fn create_stream_resource_budget_stays_within_ceiling() {
         res.write_entries,
         CREATE_STREAM_WRITE_ENTRIES_CEILING
     );
+}
+
+#[test]
+fn vested_at_resource_budget_stays_within_ceiling() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(START);
+    let id = t.open_default_stream(1_000);
+    t.env.cost_estimate().budget().reset_unlimited();
+
+    assert_eq!(t.contract.vested_at(&id, &600), 500);
+    let res = t.env.cost_estimate().resources();
+    assert!(t.env.cost_estimate().budget().cpu_instruction_cost() <= SINGLE_VIEW_CPU_CEILING);
+    assert!(t.env.cost_estimate().budget().memory_bytes_cost() <= SINGLE_VIEW_MEM_CEILING);
+    assert!(res.disk_read_entries + res.memory_read_entries <= SINGLE_VIEW_READ_ENTRIES_CEILING);
+}
+
+#[test]
+fn rate_per_second_resource_budget_stays_within_ceiling() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(START);
+    let id = t.open_default_stream(1_000);
+    t.env.cost_estimate().budget().reset_unlimited();
+
+    assert_eq!(t.contract.rate_per_second(&id), 1);
+    let res = t.env.cost_estimate().resources();
+    assert!(t.env.cost_estimate().budget().cpu_instruction_cost() <= SINGLE_VIEW_CPU_CEILING);
+    assert!(t.env.cost_estimate().budget().memory_bytes_cost() <= SINGLE_VIEW_MEM_CEILING);
+    assert!(res.disk_read_entries + res.memory_read_entries <= SINGLE_VIEW_READ_ENTRIES_CEILING);
+}
+
+#[test]
+fn remaining_time_resource_budget_stays_within_ceiling() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(START);
+    let id = t.open_default_stream(1_000);
+    t.env.cost_estimate().budget().reset_unlimited();
+
+    assert_eq!(t.contract.remaining_time(&id), 1_000);
+    let res = t.env.cost_estimate().resources();
+    assert!(t.env.cost_estimate().budget().cpu_instruction_cost() <= SINGLE_VIEW_CPU_CEILING);
+    assert!(t.env.cost_estimate().budget().memory_bytes_cost() <= SINGLE_VIEW_MEM_CEILING);
+    assert!(res.disk_read_entries + res.memory_read_entries <= SINGLE_VIEW_READ_ENTRIES_CEILING);
 }
 
 #[test]

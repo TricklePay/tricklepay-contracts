@@ -1343,6 +1343,9 @@ measured resource consumption in the local test environment using Soroban SDK
 | `withdraw_amount` | ~327,290 | ~125,723 | 8 | 4 | Partial draw equivalent to full `withdraw` with additional amount bounds validation |
 | `withdraw_to` | ~328,000 | ~126,000 | 8 | 4 | Partial withdrawal to a third-party `destination`; same footprint as `withdraw_amount` plus destination check |
 | `get_stream` (single) | ~65,457 | ~35,165 | 2 | 0* | Reads single stream; extends TTL only when remaining lifetime is below `BUMP_THRESHOLD` |
+| `vested_at` (single) | ≤100,000 | ≤60,000 | ≤3 | 0* | Single-stream timestamp projection; same read footprint as an individual view |
+| `rate_per_second` (single) | ≤100,000 | ≤60,000 | ≤3 | 0* | Single-stream nominal rate projection |
+| `remaining_time` (single) | ≤100,000 | ≤60,000 | ≤3 | 0* | Single-stream remaining-duration projection |
 
 \* *`get_stream` (and other individual view queries) does not write stream data, but
 issues a TTL extension entry if remaining entry lifetime has decayed below
