@@ -2,7 +2,7 @@
 
 use soroban_sdk::{
     testutils::{Address as _, Ledger as _},
-    Address, Env, Event,
+    Address, Bytes, Env, Event,
 };
 
 use crate::contract::{StreamContract, StreamContractClient};
@@ -65,6 +65,46 @@ fn created_at_survives_topup_withdrawal_and_cancel() {
     let after_cancel = t.contract.get_stream(&id);
     assert_eq!(after_cancel.created_at, 100);
     assert_eq!(after_cancel.start_time, 500);
+}
+
+#[test]
+fn reference_survives_topup_transfer_cancel_and_batch_read() {
+    let t = StreamTest::setup(5_000);
+    t.set_time(100);
+    let reference = Bytes::from_slice(&t.env, &[0xff, 0x00, 0x80]);
+    let id = t.contract.create_stream_with_reference(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+        &reference,
+    );
+
+    t.contract.topup_stream(&id, &500);
+    assert_eq!(t.contract.get_stream(&id).reference, reference);
+    assert_eq!(
+        t.contract
+            .get_streams(&soroban_sdk::vec![&t.env, id])
+            .get(0)
+            .unwrap()
+            .reference,
+        reference
+    );
+
+    let new_recipient = Address::generate(&t.env);
+    t.contract.transfer_recipient(&id, &new_recipient);
+    assert_eq!(t.contract.get_stream(&id).reference, reference);
+
+    t.set_time(600);
+    t.contract.cancel(&id);
+    assert_eq!(t.contract.get_stream(&id).reference, reference);
+
+    let empty_id = t.open_default_stream(1_000);
+    t.contract.topup_stream(&empty_id, &500);
+    assert!(t.contract.get_stream(&empty_id).reference.is_empty());
 }
 
 #[test]
