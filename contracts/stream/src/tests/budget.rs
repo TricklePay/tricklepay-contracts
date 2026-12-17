@@ -59,6 +59,12 @@ const TOPUP_STREAM_MEM_CEILING: u64 = 160_000;
 const TOPUP_STREAM_READ_ENTRIES_CEILING: u32 = 10;
 const TOPUP_STREAM_WRITE_ENTRIES_CEILING: u32 = 6;
 
+/// Ceiling limits for `transfer_recipient`.
+const TRANSFER_RECIPIENT_CPU_CEILING: u64 = 250_000;
+const TRANSFER_RECIPIENT_MEM_CEILING: u64 = 100_000;
+const TRANSFER_RECIPIENT_READ_ENTRIES_CEILING: u32 = 6;
+const TRANSFER_RECIPIENT_WRITE_ENTRIES_CEILING: u32 = 6;
+
 /// Ceiling limits for `get_streams` at 1 id:
 /// Measured: ~65,457 CPU instructions, ~35,165 memory bytes, 2 read entries, 0 write entries.
 const GET_STREAMS_1_CPU_CEILING: u64 = 85_000;
@@ -458,6 +464,24 @@ fn topup_stream_resource_budget_stays_within_ceiling() {
         res.write_entries,
         TOPUP_STREAM_WRITE_ENTRIES_CEILING
     );
+}
+
+#[test]
+fn transfer_recipient_resource_budget_stays_within_ceiling() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(START);
+    let id = t.open_default_stream(1_000);
+    let new_recipient = Address::generate(&t.env);
+    t.env.cost_estimate().budget().reset_unlimited();
+
+    t.contract.transfer_recipient(&id, &new_recipient);
+
+    let res = t.env.cost_estimate().resources();
+    let total_reads = res.disk_read_entries + res.memory_read_entries;
+    assert!(t.env.cost_estimate().budget().cpu_instruction_cost() <= TRANSFER_RECIPIENT_CPU_CEILING);
+    assert!(t.env.cost_estimate().budget().memory_bytes_cost() <= TRANSFER_RECIPIENT_MEM_CEILING);
+    assert!(total_reads <= TRANSFER_RECIPIENT_READ_ENTRIES_CEILING);
+    assert!(res.write_entries <= TRANSFER_RECIPIENT_WRITE_ENTRIES_CEILING);
 }
 
 #[test]

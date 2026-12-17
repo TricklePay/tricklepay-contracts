@@ -1,6 +1,6 @@
 #![cfg(test)]
 
-use soroban_sdk::testutils::Ledger as _;
+use soroban_sdk::{testutils::Ledger as _, Bytes};
 
 use crate::storage::{DataKey, BUMP_THRESHOLD, ENTRY_TTL};
 use crate::StreamError;
@@ -558,6 +558,35 @@ fn a_later_create_restores_a_decayed_instance_ttl() {
 
     t.open_default_stream(1_000);
     assert_eq!(t.instance_ttl(), ENTRY_TTL);
+}
+
+/// Reference-bearing creation refreshes both the new record and the shared
+/// instance counter just like ordinary stream creation.
+#[test]
+fn create_stream_with_reference_restores_instance_and_entry_ttl() {
+    let t = StreamTest::setup(2_000);
+    t.set_time(100);
+    t.open_default_stream(1_000);
+
+    let elapsed = ENTRY_TTL - BUMP_THRESHOLD + 1;
+    t.set_sequence(elapsed);
+    assert_eq!(t.instance_ttl(), ENTRY_TTL - elapsed);
+
+    let reference = Bytes::from_slice(&t.env, b"invoice-806");
+    let id = t.contract.create_stream_with_reference(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+        &reference,
+    );
+
+    assert_eq!(t.instance_ttl(), ENTRY_TTL);
+    assert_eq!(t.stream_ttl(id), ENTRY_TTL);
+    assert_eq!(t.contract.get_stream(&id).reference, reference);
 }
 
 /// View calls do not extend the instance TTL.
