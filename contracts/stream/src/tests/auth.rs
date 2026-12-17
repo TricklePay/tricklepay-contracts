@@ -2,7 +2,9 @@
 
 use soroban_sdk::testutils::Address as _;
 
+use crate::StreamInput;
 use crate::{StreamError, StreamStatus};
+use soroban_sdk::Vec;
 
 use super::helpers::StreamTest;
 
@@ -31,6 +33,31 @@ fn create_requires_authorization_before_any_state_change() {
 
     assert_eq!(t.contract.stream_count(), 0);
     assert_eq!(t.token.balance(&t.sender), sender_balance);
+    assert_eq!(t.token.balance(&t.contract.address), 0);
+}
+
+/// Batch creation checks the shared sender authorization before validation,
+/// transfers, id allocation, or stream writes.
+#[test]
+fn create_streams_requires_sender_authorization_before_any_state_change() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+    let mut entries = Vec::new(&t.env);
+    entries.push_back(StreamInput {
+        recipient: t.recipient.clone(),
+        total_amount: 1_000,
+        start_time: 100,
+        end_time: 1_100,
+        cliff_time: 100,
+    });
+
+    t.env.set_auths(&[]);
+    assert!(t
+        .contract
+        .try_create_streams(&t.sender, &t.token_address, &entries)
+        .is_err());
+    assert_eq!(t.contract.stream_count(), 0);
+    assert_eq!(t.token.balance(&t.sender), 1_000);
     assert_eq!(t.token.balance(&t.contract.address), 0);
 }
 

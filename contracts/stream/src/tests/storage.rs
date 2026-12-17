@@ -3,7 +3,7 @@
 use soroban_sdk::{testutils::Ledger as _, Bytes};
 
 use crate::storage::{DataKey, BUMP_THRESHOLD, ENTRY_TTL};
-use crate::StreamError;
+use crate::{StreamError, StreamInput};
 
 use super::helpers::StreamTest;
 
@@ -191,6 +191,43 @@ fn create_stream_gives_the_record_the_full_entry_ttl() {
 
     let id = t.open_default_stream(1_000);
     assert_eq!(t.stream_ttl(id), ENTRY_TTL);
+}
+
+/// Every record in a batch receives the full persistent TTL, and batch
+/// creation refreshes the instance entry once for the shared stream counter.
+#[test]
+fn create_streams_restores_every_entry_and_instance_ttl() {
+    let t = StreamTest::setup(2_000);
+    t.set_time(100);
+
+    let decayed_sequence = ENTRY_TTL - BUMP_THRESHOLD + 1;
+    t.set_sequence(decayed_sequence);
+    assert!(t.instance_ttl() < BUMP_THRESHOLD);
+
+    let mut entries = Vec::new(&t.env);
+    entries.push_back(StreamInput {
+        recipient: t.recipient.clone(),
+        total_amount: 1_000,
+        start_time: 100,
+        end_time: 1_100,
+        cliff_time: 100,
+    });
+    entries.push_back(StreamInput {
+        recipient: Address::generate(&t.env),
+        total_amount: 1_000,
+        start_time: 100,
+        end_time: 1_100,
+        cliff_time: 100,
+    });
+
+    let ids = t
+        .contract
+        .create_streams(&t.sender, &t.token_address, &entries);
+
+    assert_eq!(ids.len(), 2);
+    assert_eq!(t.stream_ttl(ids.get(0).unwrap()), ENTRY_TTL);
+    assert_eq!(t.stream_ttl(ids.get(1).unwrap()), ENTRY_TTL);
+    assert_eq!(t.instance_ttl(), ENTRY_TTL);
 }
 
 /// The entry's remaining life decays one ledger at a time.
@@ -426,6 +463,38 @@ fn bumping_one_stream_does_not_extend_another() {
 
     assert_eq!(t.stream_ttl(busy), ENTRY_TTL);
     assert_eq!(t.stream_ttl(idle), ENTRY_TTL - elapsed);
+}
+
+/// Transferring a decayed stream rewrites and refreshes that stream record,
+/// but does not touch the separate instance entry holding the stream counter.
+#[test]
+fn transfer_recipient_restores_entry_ttl_without_extending_instance_ttl() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+    let id = t.open_default_stream(1_000);
+    let new_recipient = Address::generate(&t.env);
+
+    let elapsed = ENTRY_TTL - BUMP_THRESHOLD + 1;
+    t.set_sequence(elapsed);
+    assert!(t.stream_ttl(id) < BUMP_THRESHOLD);
+    let instance_ttl_before = t.instance_ttl();
+
+    t.contract.transfer_recipient(&id, &new_recipient);
+
+    assert_eq!(t.stream_ttl(id), ENTRY_TTL);
+    assert_eq!(t.instance_ttl(), instance_ttl_before);
+
+    // A rejected no-op transfer must not refresh the entry it only inspected.
+    t.set_sequence(elapsed * 2);
+    let entry_ttl_before_rejection = t.stream_ttl(id);
+    let instance_ttl_before_rejection = t.instance_ttl();
+    assert!(entry_ttl_before_rejection < BUMP_THRESHOLD);
+    assert_eq!(
+        t.contract.try_transfer_recipient(&id, &new_recipient),
+        Err(Ok(StreamError::InvalidParticipant))
+    );
+    assert_eq!(t.stream_ttl(id), entry_ttl_before_rejection);
+    assert_eq!(t.instance_ttl(), instance_ttl_before_rejection);
 }
 
 /// Repeated bumps keep a stream entry alive indefinitely.

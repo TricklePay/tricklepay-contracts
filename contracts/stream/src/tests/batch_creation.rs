@@ -2,6 +2,7 @@
 
 use soroban_sdk::{testutils::Address as _, vec, Address, Vec};
 
+use crate::events::Created;
 use crate::{StreamError, StreamInput, MAX_AMOUNT, MAX_BATCH_SIZE};
 
 use super::helpers::{FeeOnTransferToken, FeeOnTransferTokenClient, StreamTest, END, START};
@@ -93,6 +94,63 @@ fn create_streams_stores_each_entry_and_moves_the_total_once() {
     assert_eq!(third_stream.start_time, 200);
     assert_eq!(third_stream.end_time, 700);
     assert_eq!(third_stream.created_at, START);
+}
+
+/// Batch creation preserves input id order and emits one recipient-indexed
+/// Created event per entry after the single funding transfer.
+#[test]
+fn create_streams_emits_ordered_created_events_with_matching_recipients() {
+    let t = StreamTest::setup(2_000);
+    t.set_time(START);
+    let second = Address::generate(&t.env);
+    let mut entries = Vec::new(&t.env);
+    entries.push_back(entry(t.recipient.clone(), 750, START, END, START));
+    entries.push_back(entry(second.clone(), 1_250, START, END, START));
+
+    let ids = t
+        .contract
+        .create_streams(&t.sender, &t.token_address, &entries);
+    assert_eq!(ids.get(0), Some(0));
+    assert_eq!(ids.get(1), Some(1));
+    assert_eq!(t.event_publishers().get(1), Some(t.token_address.clone()));
+
+    let events = t.env.events().all().events();
+    assert_eq!(
+        events.get(2),
+        Some(
+            Created {
+                sender: t.sender.clone(),
+                recipient: t.recipient.clone(),
+                id: 0,
+                token: t.token_address.clone(),
+                total_amount: 750,
+                start_time: START,
+                end_time: END,
+                cliff_time: START,
+                created_at: START,
+                reference: soroban_sdk::Bytes::new(&t.env),
+            }
+            .to_xdr(&t.env, &t.contract.address),
+        )
+    );
+    assert_eq!(
+        events.get(3),
+        Some(
+            Created {
+                sender: t.sender.clone(),
+                recipient: second,
+                id: 1,
+                token: t.token_address.clone(),
+                total_amount: 1_250,
+                start_time: START,
+                end_time: END,
+                cliff_time: START,
+                created_at: START,
+                reference: soroban_sdk::Bytes::new(&t.env),
+            }
+            .to_xdr(&t.env, &t.contract.address),
+        )
+    );
 }
 
 /// The batch works at exactly `MAX_BATCH_SIZE` entries, allocating ids
@@ -359,6 +417,38 @@ fn create_streams_rejects_an_exhausted_counter() {
     assert_eq!(t.token.balance(&t.contract.address), 0);
 }
 
+/// Validation failures publish no token transfer or Created events.
+#[test]
+fn rejected_create_streams_publish_no_events_or_state_changes() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(START);
+    let mut entries = Vec::new(&t.env);
+    entries.push_back(entry(t.recipient.clone(), 0, START, END, START));
+
+    assert_eq!(
+        t.contract
+            .try_create_streams(&t.sender, &t.token_address, &entries),
+        Err(Ok(StreamError::InvalidAmount))
+    );
+    assert_eq!(t.event_publishers(), vec![&t.env]);
+    assert_eq!(t.contract.stream_count(), 0);
+    assert_eq!(t.token.balance(&t.sender), 1_000);
+    assert_eq!(t.token.balance(&t.contract.address), 0);
+
+    t.set_stream_count(u64::MAX);
+    let mut valid_entries = Vec::new(&t.env);
+    valid_entries.push_back(entry(t.recipient.clone(), 1_000, START, END, START));
+    assert_eq!(
+        t.contract
+            .try_create_streams(&t.sender, &t.token_address, &valid_entries),
+        Err(Ok(StreamError::StreamCountExhausted))
+    );
+    assert_eq!(t.event_publishers(), vec![&t.env]);
+    assert_eq!(t.contract.stream_count(), u64::MAX);
+    assert_eq!(t.token.balance(&t.sender), 1_000);
+    assert_eq!(t.token.balance(&t.contract.address), 0);
+}
+
 /// The last batch that exactly fills the id space is accepted.
 #[test]
 fn create_streams_accepts_the_final_ids_then_refuses_the_next() {
@@ -400,4 +490,35 @@ fn create_streams_reports_the_first_failing_entry_in_input_order() {
         .try_create_streams(&t.sender, &t.token_address, &entries);
     assert_eq!(result, Err(Ok(StreamError::InvalidTimeRange)));
     t.assert_nothing_happened(2_000);
+}
+
+/// Two payroll entries for the same recipient remain independent streams:
+/// both can be withdrawn, and cancelling one does not change the other.
+#[test]
+fn create_streams_allows_duplicate_recipients_without_shared_state() {
+    let t = StreamTest::setup(2_000);
+    t.set_time(START);
+
+    let mut entries = Vec::new(&t.env);
+    entries.push_back(entry(t.recipient.clone(), 1_000, START, END, START));
+    entries.push_back(entry(t.recipient.clone(), 1_000, START, END, START));
+    let ids = t
+        .contract
+        .create_streams(&t.sender, &t.token_address, &entries);
+
+    assert_eq!(ids.get(0), Some(0));
+    assert_eq!(ids.get(1), Some(1));
+
+    t.set_time(600);
+    assert_eq!(
+        t.contract.withdraw_many(&soroban_sdk::vec![&t.env, 0, 1]),
+        soroban_sdk::vec![&t.env, 500, 500]
+    );
+    assert_eq!(t.token.balance(&t.recipient), 1_000);
+
+    let second_before = t.contract.get_stream(&1);
+    t.contract.cancel(&0);
+    let second_after = t.contract.get_stream(&1);
+    assert_eq!(second_after, second_before);
+    assert!(!second_after.cancelled);
 }

@@ -405,7 +405,7 @@ impl StreamContract {
         id: u64,
         new_recipient: Address,
     ) -> Result<(), StreamError> {
-        let mut stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
+        let mut stream = storage::get_stream_readonly(&env, id).ok_or(StreamError::StreamNotFound)?;
         stream.recipient.require_auth();
 
         if new_recipient == env.current_contract_address() || new_recipient == stream.recipient {

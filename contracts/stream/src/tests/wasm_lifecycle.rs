@@ -9,12 +9,12 @@ use std::vec::Vec;
 
 use soroban_sdk::{
     testutils::{Address as _, Events as _, Ledger as _},
-    token, xdr, Address, Env, Event,
+    token, xdr, Address, Bytes, Env, Event,
 };
 
 use crate::contract::StreamContractClient;
 use crate::error::StreamError;
-use crate::events::ToppedUp;
+use crate::events::{Created, RecipientTransferred, ToppedUp};
 use crate::types::StreamStatus;
 
 const RELATIVE_WASM_PATH: &str = "target/wasm32v1-none/release/tricklepay_stream.wasm";
@@ -459,4 +459,125 @@ fn compiled_wasm_stream_topup_lifecycle() {
     assert_eq!(token.balance(&contract_id), 0);
     assert_eq!(client.withdrawable(&stream_id), 0);
     assert_eq!(client.status(&stream_id), StreamStatus::Completed);
+}
+
+#[test]
+fn compiled_wasm_create_stream_with_reference_lifecycle() {
+    let wasm_bytes = match load_wasm_bytes_or_skip() {
+        Some(bytes) => bytes,
+        None => return,
+    };
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(100);
+    let contract_id = env.register(wasm_bytes.as_slice(), ());
+    let client = StreamContractClient::new(&env, &contract_id);
+    let issuer = Address::generate(&env);
+    let sac = env.register_stellar_asset_contract_v2(issuer);
+    let token_address = sac.address();
+    let token_admin = token::StellarAssetClient::new(&env, &token_address);
+    let sender = Address::generate(&env);
+    let recipient = Address::generate(&env);
+    token_admin.mint(&sender, &2_000);
+
+    let reference = Bytes::from_slice(&env, b"wasm-reference");
+    let id = client.create_stream_with_reference(
+        &sender,
+        &recipient,
+        &token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+        &reference,
+    );
+    assert_eq!(client.get_stream(&id).reference, reference);
+
+    let expected = Created {
+        sender: sender.clone(),
+        recipient: recipient.clone(),
+        id,
+        token: token_address.clone(),
+        total_amount: 1_000,
+        start_time: 100,
+        end_time: 1_100,
+        cliff_time: 100,
+        created_at: 100,
+        reference: reference.clone(),
+    }
+    .to_xdr(&env, &contract_id);
+    let actual = env.events().all().events().last().unwrap();
+    let xdr::ContractEventBody::V0(actual_body) = &actual.body;
+    let xdr::ContractEventBody::V0(expected_body) = &expected.body;
+    assert_eq!(actual.type_, expected.type_);
+    assert_eq!(actual_body.topics, expected_body.topics);
+    assert_eq!(actual_body.data, expected_body.data);
+
+    let too_long = Bytes::from_slice(&env, &[7u8; 65]);
+    assert_eq!(
+        client.try_create_stream_with_reference(
+            &sender,
+            &recipient,
+            &token_address,
+            &500,
+            &100,
+            &1_100,
+            &100,
+            &too_long,
+        ),
+        Err(Ok(StreamError::ReferenceTooLong))
+    );
+}
+
+#[test]
+fn compiled_wasm_transfer_recipient_lifecycle() {
+    let wasm_bytes = match load_wasm_bytes_or_skip() {
+        Some(bytes) => bytes,
+        None => return,
+    };
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(100);
+    let contract_id = env.register(wasm_bytes.as_slice(), ());
+    let client = StreamContractClient::new(&env, &contract_id);
+    let issuer = Address::generate(&env);
+    let sac = env.register_stellar_asset_contract_v2(issuer);
+    let token_address = sac.address();
+    let token = token::TokenClient::new(&env, &token_address);
+    let token_admin = token::StellarAssetClient::new(&env, &token_address);
+    let sender = Address::generate(&env);
+    let old_recipient = Address::generate(&env);
+    let new_recipient = Address::generate(&env);
+    token_admin.mint(&sender, &1_000);
+
+    let id = client.create_stream(
+        &sender,
+        &old_recipient,
+        &token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+    );
+    client.transfer_recipient(&id, &new_recipient);
+
+    let expected = RecipientTransferred {
+        old_recipient: old_recipient.clone(),
+        new_recipient: new_recipient.clone(),
+        stream_id: id,
+    }
+    .to_xdr(&env, &contract_id);
+    let actual = env.events().all().events().last().unwrap();
+    let xdr::ContractEventBody::V0(actual_body) = &actual.body;
+    let xdr::ContractEventBody::V0(expected_body) = &expected.body;
+    assert_eq!(actual.type_, expected.type_);
+    assert_eq!(actual_body.topics, expected_body.topics);
+
+    env.ledger().set_timestamp(600);
+    env.set_auths(&[]);
+    assert!(client.try_withdraw(&id).is_err());
+    env.mock_all_auths();
+    assert_eq!(client.withdraw(&id), 500);
+    assert_eq!(token.balance(&new_recipient), 500);
+    assert_eq!(token.balance(&old_recipient), 0);
 }
