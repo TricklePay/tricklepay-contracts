@@ -58,6 +58,12 @@ contract.
 - **ABI:** Added `reference: Bytes` to the `Stream` record and `Created` event.
   Existing streams and streams created by `create_stream` use an empty byte
   string. Added `ReferenceTooLong` error code `16` for references over 64 bytes.
+- **ABI:** Added `create_streams(sender, token, entries: Vec<StreamInput>) ->
+  Vec<u64>` for atomic batch creation with one funding transfer and one
+  `Created` event per entry. Batches are capped at `MAX_BATCH_SIZE` (20), empty
+  batches return `EmptyBatch` (15), and oversized batches return
+  `BatchTooLarge` (14). No separate batch summary event is emitted; indexers
+  group a batch by transaction hash.
 - **ABI:** Added `transfer_recipient(id, new_recipient) -> ()`, allowing the
   current recipient to assign withdrawal rights to another address.
 - **ABI:** Added `RecipientTransferred` event with indexed `old_recipient` and
@@ -89,6 +95,16 @@ contract.
 - **non-ABI:** Added a Mermaid state transition diagram for `StreamStatus` to the README, distinguishing time-driven vs transaction-driven triggers.
 - **non-ABI:** Documented the storage TTL extension split between individual stream views and read-only views (`get_streams`, `cancel_preview`) across storage docs, the threat model, and the README, with a test pinning `get_streams` against TTL decay.
 - **non-ABI:** Standardized the header in `DESIGN_BATCH_STREAM_CREATION.md` and added design document status definitions and a template to `docs/README.md`.
+- **non-ABI:** Recorded the decision not to emit a batch summary event for
+  `create_streams` in the ADR log, design note, and README.
+- **non-ABI:** Documented that `create_streams` validates every entry in input
+  order before checking the combined amount, so an entry error takes precedence
+  over `AmountTooLarge`; added a regression test pinning that order.
+- **non-ABI:** Shared creation-field validation across `create_stream`,
+  `create_stream_with_reference`, and `create_streams` using explicit
+  participant rules. `create_stream` now delegates to
+  `create_stream_with_reference` with an empty reference, preserving behavior,
+  events, and resource budgets.
 - **non-ABI:** Embedded contract metadata keys `version` and `repository` are
   now shown by `stellar contract inspect`.
 - Clarified the README around cliff/no-cliff semantics, exact-end withdrawals,

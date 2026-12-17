@@ -702,6 +702,12 @@ contract address as sender, recipient, or token, followed by amount validity
 and maximum, schedule validity, and id capacity. Each rejection occurs before
 token transfer or storage writes, so it consumes no id and moves no funds.
 
+`create_streams` checks batch shape and shared participants first, then
+validates every entry in input order before summing the amounts. Entry errors
+therefore take precedence over `AmountTooLarge` for the combined total: the
+sum is checked only after every entry is valid. All validation still happens
+before any token transfer or storage write.
+
 For `cancel`, the stream lookup happens before sender authorization. An unknown
 id therefore returns `StreamNotFound` without requiring authorization. For an
 existing stream, the sender must authorize; then an already-cancelled stream
@@ -1074,7 +1080,8 @@ Topics appear first in the encoding; the data fields follow in declaration order
 
 ### `Created`
 
-Emitted by `create_stream` when a new stream is opened successfully.
+Emitted by `create_stream`, `create_stream_with_reference`, and
+`create_streams` when a new stream is opened successfully.
 
 | Field          | Kind  | Type      | Description                                                                                                |
 | -------------- | ----- | --------- | ---------------------------------------------------------------------------------------------------------- |
@@ -1097,6 +1104,12 @@ The optional reference is 64 bytes or fewer and is stored as an opaque
 but the contract does not validate text encoding or normalize the bytes.
 Call `create_stream_with_reference` to supply it; `create_stream` remains
 unchanged and stores an empty reference.
+
+`create_streams` emits one `Created` event per entry in input order after its
+single funding transfer. It does not emit a separate batch summary event;
+indexers that want to present a batch as one action can group those events by
+transaction hash. See [ADR: No batch summary event for batch
+creation](docs/DECISIONS.md#adr-no-batch-summary-event-for-batch-creation).
 
 ### `Withdrawn`
 
@@ -1331,7 +1344,7 @@ measured resource consumption in the local test environment using Soroban SDK
 | Entry point | CPU instructions | Memory (bytes) | Read entries | Write entries | Operations & Footprint |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `create_stream` | ~329,231 | ~128,436 | 9 | 5 | Reads instance & `StreamCount`; writes incremented counter & stream; executes token transfer |
-| `create_streams` (20 entries) | ~1,696,805 | ~754,188 | 28 | 24 | One sender authorization and one token transfer for the whole batch; writes 20 streams and emits 20 `Created` events |
+| `create_streams` (20 entries) | ~1,696,805 | ~754,188 | 28 | 24 | One sender authorization and one token transfer for the whole batch; writes 20 streams and emits 20 `Created` events with no separate batch summary event |
 | `withdraw` | ~327,290 | ~125,723 | 8 | 4 | Reads stream; writes updated withdrawn balance & bumps TTL; executes token payout transfer |
 | `withdraw_many` (20 ids) | ~5,672,659 | ~1,347,808 | 27 | 23 | One token transfer and `Withdrawn` event per positive stream payout |
 | `cancel` | ~325,373 | ~119,236 | 7 | 4 | Reads stream; writes cancelled flag & adjusted total; bumps TTL; executes token refund transfer |

@@ -30,6 +30,8 @@ Add each new ADR to this list with its status and heading link.
 | [Recipient transfer rights](#adr-recipient-transfer-rights) | Accepted |
 | [Stream references are opaque bounded bytes](#adr-stream-references-are-opaque-bounded-bytes) | Accepted |
 | [Top-up increases rate and preserves end time](#adr-top-up-increases-rate-and-preserves-end-time) | Accepted |
+| [No batch summary event for batch creation](#adr-no-batch-summary-event-for-batch-creation) | Accepted |
+| [Batch creation reports entry errors before the combined amount](#adr-batch-creation-reports-entry-errors-before-the-combined-amount) | Accepted |
 
 ## New ADR template note
 
@@ -1031,4 +1033,47 @@ cancellations, or view calls.
   and `withdraw_and_cancel_do_not_extend_the_instance_ttl`) — tests pinning both
   sides of the policy.
 
-  
+## ADR: No batch summary event for batch creation
+
+- **Status**: Accepted
+- **Context**: `create_streams` creates several streams and publishes one
+  `Created` event per entry. An indexer that wants to present a payroll run as
+  one action can infer the group from the transaction hash, but a separate
+  batch summary event would make that grouping explicit.
+- **Decision**: Keep the existing per-stream `Created` events and do not add a
+  batch summary event. Streams created by one `create_streams` call share a
+  transaction hash, which is sufficient to group them off-chain. No event shape
+  is added and the public event interface is unchanged.
+- **Consequences**:
+  - A 20-entry batch emits 20 `Created` events and incurs no extra event cost;
+    the existing `create_streams` budget test covers the full batch cost.
+  - Indexers that need a payroll-run identifier group `Created` events by
+    transaction hash or store their own batch metadata.
+  - The ADR log, design note, README, and CHANGELOG record the outcome.
+- **Related references**:
+  - `docs/DESIGN_BATCH_STREAM_CREATION.md`
+  - `contracts/stream/src/tests/budget.rs`
+  - `contracts/stream/src/tests/batch_creation.rs`
+
+## ADR: Batch creation reports entry errors before the combined amount
+
+- **Status**: Accepted
+- **Context**: `create_streams` can fail because an individual entry is
+  invalid or because the combined amount exceeds `MAX_AMOUNT`. The order of
+  those checks decides which error wins when both apply.
+- **Decision**: Validate every entry in input order first, then sum the amounts
+  with checked arithmetic and enforce `MAX_AMOUNT`. An entry validation error
+  takes precedence over a combined-amount error; `AmountTooLarge` for the
+  aggregate is returned only after all entries pass. No behavior change is made
+  to the existing order.
+- **Consequences**:
+  - Callers get the first invalid entry error even when the batch total would
+    also exceed `MAX_AMOUNT`.
+  - A batch whose entries are all individually valid but whose summed amount
+    exceeds `MAX_AMOUNT` fails with `AmountTooLarge`.
+  - The order is documented on `create_streams` and in the design note, and is
+    pinned by `create_streams_reports_entry_errors_before_combined_amount`.
+- **Related references**:
+  - `docs/DESIGN_BATCH_STREAM_CREATION.md`
+  - `contracts/stream/src/contract.rs` (`create_streams`)
+  - `contracts/stream/src/tests/batch_creation.rs`

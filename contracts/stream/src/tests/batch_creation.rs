@@ -397,6 +397,38 @@ fn create_streams_rejects_a_combined_amount_above_max() {
     t.assert_nothing_happened(1);
 }
 
+/// Every entry is validated before the combined amount, so an entry error wins
+/// even when earlier valid entries would push the total above `MAX_AMOUNT`.
+#[test]
+fn create_streams_reports_entry_errors_before_combined_amount() {
+    let t = StreamTest::setup(1);
+    t.set_time(START);
+
+    let mut entries = Vec::new(&t.env);
+    entries.push_back(entry(
+        Address::generate(&t.env),
+        MAX_AMOUNT,
+        START,
+        END,
+        START,
+    ));
+    entries.push_back(entry(
+        Address::generate(&t.env),
+        MAX_AMOUNT,
+        START,
+        END,
+        START,
+    ));
+    entries.push_back(entry(Address::generate(&t.env), 0, START, END, START));
+
+    let result = t
+        .contract
+        .try_create_streams(&t.sender, &t.token_address, &entries);
+
+    assert_eq!(result, Err(Ok(StreamError::InvalidAmount)));
+    t.assert_nothing_happened(1);
+}
+
 /// The id counter must be able to allocate every entry without wrapping.
 #[test]
 fn create_streams_rejects_an_exhausted_counter() {
