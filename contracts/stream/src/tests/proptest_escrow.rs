@@ -10,6 +10,7 @@ use soroban_sdk::{
 };
 
 use crate::contract::{StreamContract, StreamContractClient};
+use crate::StreamInput;
 
 /// Configuration for an initial stream created across tokens and participants.
 #[derive(Debug, Clone)]
@@ -57,6 +58,25 @@ pub enum StreamOp {
         amount: i128,
         duration: u64,
         cliff_offset: u64,
+    },
+    CreateStreamWithReference {
+        token_idx: usize,
+        sender_idx: usize,
+        recipient_idx: usize,
+        amount: i128,
+        duration: u64,
+        cliff_offset: u64,
+    },
+    CreateStreams {
+        token_idx: usize,
+        sender_idx: usize,
+        recipient_idx: usize,
+        amount: i128,
+        duration: u64,
+        cliff_offset: u64,
+    },
+    TransferRecipient {
+        stream_idx: usize,
     },
 }
 
@@ -177,6 +197,47 @@ fn stream_ops_strategy() -> impl Strategy<Value = Vec<StreamOp>> {
                             cliff_offset: cliff_offset.min(duration),
                         }
                     }
+                ),
+            (0usize..10).prop_map(|stream_idx| StreamOp::TransferRecipient { stream_idx }),
+            (
+                0usize..3,
+                0usize..3,
+                0usize..3,
+                500i128..=20_000,
+                200u64..=5_000,
+                0u64..=50,
+            )
+                .prop_map(
+                    |(token_idx, sender_idx, recipient_idx, amount, duration, cliff_offset)| {
+                        StreamOp::CreateStreamWithReference {
+                            token_idx,
+                            sender_idx,
+                            recipient_idx,
+                            amount,
+                            duration,
+                            cliff_offset: cliff_offset.min(duration),
+                        }
+                    },
+                ),
+            (
+                0usize..3,
+                0usize..3,
+                0usize..3,
+                500i128..=20_000,
+                200u64..=5_000,
+                0u64..=50,
+            )
+                .prop_map(
+                    |(token_idx, sender_idx, recipient_idx, amount, duration, cliff_offset)| {
+                        StreamOp::CreateStreams {
+                            token_idx,
+                            sender_idx,
+                            recipient_idx,
+                            amount,
+                            duration,
+                            cliff_offset: cliff_offset.min(duration),
+                        }
+                    },
                 ),
         ],
         10..40,
@@ -407,6 +468,71 @@ proptest! {
                     ) {
                         stream_records.push((id, token_idx));
                         total_deposited[token_idx] += amount;
+                    }
+                }
+                StreamOp::CreateStreamWithReference {
+                    token_idx,
+                    sender_idx,
+                    recipient_idx,
+                    amount,
+                    duration,
+                    cliff_offset,
+                } => {
+                    let now = env.ledger().timestamp();
+                    let end_time = now + duration;
+                    let cliff_time = now + cliff_offset;
+                    let reference = soroban_sdk::Bytes::from_slice(&env, b"property-reference");
+                    if let Ok(Ok(id)) = contract.try_create_stream_with_reference(
+                        &senders[sender_idx],
+                        &recipients[recipient_idx],
+                        &token_addrs[token_idx],
+                        &amount,
+                        &now,
+                        &end_time,
+                        &cliff_time,
+                        &reference,
+                    ) {
+                        stream_records.push((id, token_idx));
+                        total_deposited[token_idx] += amount;
+                    }
+                }
+                StreamOp::CreateStreams {
+                    token_idx,
+                    sender_idx,
+                    recipient_idx,
+                    amount,
+                    duration,
+                    cliff_offset,
+                } => {
+                    let now = env.ledger().timestamp();
+                    let end_time = now + duration;
+                    let cliff_time = now + cliff_offset;
+                    let entries = soroban_sdk::vec![
+                        &env,
+                        StreamInput {
+                            recipient: recipients[recipient_idx].clone(),
+                            total_amount: amount,
+                            start_time: now,
+                            end_time,
+                            cliff_time,
+                        },
+                    ];
+                    if let Ok(Ok(ids)) = contract.try_create_streams(
+                        &senders[sender_idx],
+                        &token_addrs[token_idx],
+                        &entries,
+                    ) {
+                        for id in ids {
+                            stream_records.push((id, token_idx));
+                            total_deposited[token_idx] += amount;
+                        }
+                    }
+                }
+                StreamOp::TransferRecipient { stream_idx } => {
+                    if !stream_records.is_empty() {
+                        let (id, _) = stream_records[stream_idx % stream_records.len()];
+                        let new_recipient = Address::generate(&env);
+                        let _ = contract.try_transfer_recipient(&id, &new_recipient);
                     }
                 }
             }
