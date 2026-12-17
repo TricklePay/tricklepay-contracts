@@ -132,6 +132,35 @@ fn token_reentrancy_during_cancel_is_rejected() {
     let _ = stream_contract.cancel(&id);
 }
 
+#[test]
+fn token_reentrancy_during_topup_is_rejected_without_changing_total() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let stream_contract_id = env.register(StreamContract, ());
+    let stream_contract = StreamContractClient::new(&env, &stream_contract_id);
+    let hostile_token_id = env.register(ReentrantToken, ());
+    let hostile_token_client = ReentrantTokenClient::new(&env, &hostile_token_id);
+    let sender = Address::generate(&env);
+    let recipient = Address::generate(&env);
+
+    env.ledger().set_timestamp(100);
+    let id = stream_contract.create_stream(
+        &sender,
+        &recipient,
+        &hostile_token_id,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+    );
+    hostile_token_client.set_reentrancy_target(&stream_contract_id);
+
+    let before = stream_contract.get_stream(&id);
+    assert!(stream_contract.try_topup_stream(&id, &500).is_err());
+    assert_eq!(stream_contract.get_stream(&id), before);
+}
+
 /// Test that uses a standard token to verify normal operation still works.
 /// This confirms the re-entrancy protection doesn't break legitimate use.
 #[test]

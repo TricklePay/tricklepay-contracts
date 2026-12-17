@@ -5,7 +5,7 @@ use soroban_sdk::{testutils::Address as _, vec, Address, Vec};
 use crate::events::Created;
 use crate::{StreamError, StreamInput, MAX_AMOUNT, MAX_BATCH_SIZE};
 
-use super::helpers::{StreamTest, END, START};
+use super::helpers::{FeeOnTransferToken, FeeOnTransferTokenClient, StreamTest, END, START};
 
 fn entry(
     recipient: Address,
@@ -191,6 +191,45 @@ fn create_streams_rejects_an_empty_batch() {
 
     assert_eq!(result, Err(Ok(StreamError::EmptyBatch)));
     t.assert_nothing_happened(1_000);
+}
+
+/// A fee-on-transfer token underfunds the batch while each stream is credited
+/// with its requested amount; the later withdrawal exposes the shortfall.
+#[test]
+fn create_streams_with_fee_on_transfer_token_underfunds_batch_escrow() {
+    let env = soroban_sdk::Env::default();
+    env.mock_all_auths();
+    let stream_id = env.register(crate::contract::StreamContract, ());
+    let stream = crate::contract::StreamContractClient::new(&env, &stream_id);
+    let token_id = env.register(FeeOnTransferToken, ());
+    let token = FeeOnTransferTokenClient::new(&env, &token_id);
+    let sender = Address::generate(&env);
+    let first = Address::generate(&env);
+    let second = Address::generate(&env);
+    let third = Address::generate(&env);
+    token.initialize(&1_000, &None);
+    token.mint(&sender, &3_000);
+    env.ledger().set_timestamp(100);
+
+    let mut entries = Vec::new(&env);
+    for recipient in [first, second, third] {
+        entries.push_back(entry(recipient, 1_000, START, END, START));
+    }
+    let ids = stream.create_streams(&sender, &token_id, &entries);
+    assert_eq!(ids.len(), 3);
+    assert_eq!(stream.get_stream(&0).total_amount, 1_000);
+    assert_eq!(stream.get_stream(&1).total_amount, 1_000);
+    assert_eq!(stream.get_stream(&2).total_amount, 1_000);
+    assert_eq!(token.balance(&stream_id), 2_700);
+
+    env.ledger().set_timestamp(1_100);
+    assert!(stream
+        .try_withdraw_many(&soroban_sdk::vec![&env, 0, 1, 2])
+        .is_err());
+    assert_eq!(stream.get_stream(&0).withdrawn, 0);
+    assert_eq!(stream.get_stream(&1).withdrawn, 0);
+    assert_eq!(stream.get_stream(&2).withdrawn, 0);
+    assert_eq!(token.balance(&stream_id), 2_700);
 }
 
 /// A batch above `MAX_BATCH_SIZE` is rejected with `BatchTooLarge` before any
