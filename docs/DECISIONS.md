@@ -895,7 +895,7 @@ Additionally:
 ### Related references
 
 - [DESIGN_TOPUP.md](DESIGN_TOPUP.md) — full design rationale and edge cases.
-- [contracts/stream/src/contract.rs](../contracts/stream/src/contract.rs#L344) —
+- [contracts/stream/src/contract.rs](../contracts/stream/src/contract.rs) —
   `topup_stream` implementation.
 - [contracts/stream/src/tests/topup.rs](../contracts/stream/src/tests/topup.rs) —
   unit and integration tests for `topup_stream`.

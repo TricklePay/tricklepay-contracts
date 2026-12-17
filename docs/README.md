@@ -16,7 +16,7 @@ Welcome to the **TricklePay Contracts** documentation directory. This index help
 | [`ADR_STREAM_ID_EVENT_TOPIC.md`](./ADR_STREAM_ID_EVENT_TOPIC.md) | Decision on indexing stream IDs as event topics vs keeping them in event data. | Contributors, Integrators |
 | [`ADR_TIMESTAMP_MAGNITUDE.md`](./ADR_TIMESTAMP_MAGNITUDE.md) | Decision not to bound timestamp magnitudes at contract level. | Contributors, Integrators |
 | [`ADR_WITHDRAWAL_ACCOUNTING.md`](./ADR_WITHDRAWAL_ACCOUNTING.md) | Decision on bounded withdrawal addition accounting and overflow guarantees. | Contributors, Auditors |
-| [`DESIGN_BATCH_STREAM_CREATION.md`](./DESIGN_BATCH_STREAM_CREATION.md) | Proposed atomic batch stream creation API and resource trade-offs. | Contributors, Integrators |
+| [`DESIGN_BATCH_STREAM_CREATION.md`](./DESIGN_BATCH_STREAM_CREATION.md) | Accepted atomic batch stream creation design, implementation notes, and resource trade-offs. | Contributors, Integrators |
 | [`DESIGN_RECIPIENT_TRANSFER.md`](./DESIGN_RECIPIENT_TRANSFER.md) | Proposed stream recipient transfer mechanisms and security considerations. | Contributors, Integrators |
 | [`DESIGN_TOPUP.md`](./DESIGN_TOPUP.md) | Design proposal for stream balance top-up operations. | Contributors, Integrators |
 | [`DESIGN_WITHDRAW_TO.md`](./DESIGN_WITHDRAW_TO.md) | Design proposal for third-party withdrawal destination redirection. | Contributors, Integrators |
