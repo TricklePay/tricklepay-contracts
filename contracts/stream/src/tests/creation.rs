@@ -80,6 +80,40 @@ fn reference_length_is_bounded_without_changing_storage_or_tokens_on_rejection()
     );
 }
 
+/// References are opaque bytes: the maximum-length value and bytes that are
+/// not valid UTF-8 must round-trip unchanged.
+#[test]
+fn reference_max_length_and_non_utf8_bytes_round_trip() {
+    let t = StreamTest::setup(2_000);
+    t.set_time(100);
+
+    let maximum = Bytes::from_slice(&t.env, &[0x00; 64]);
+    let first = t.contract.create_stream_with_reference(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+        &maximum,
+    );
+    assert_eq!(t.contract.get_stream(&first).reference, maximum);
+
+    let raw = Bytes::from_slice(&t.env, &[0xff, 0x80, 0x00, 0xc3, 0x28]);
+    let second = t.contract.create_stream_with_reference(
+        &t.sender,
+        &Address::generate(&t.env),
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+        &raw,
+    );
+    assert_eq!(t.contract.get_stream(&second).reference, raw);
+}
+
 #[test]
 fn create_stream_locks_funds_and_assigns_id() {
     let t = StreamTest::setup(1_000);
