@@ -122,7 +122,7 @@ A stream is defined by a total amount and a window of time:
 
 ### Lifecycle sequence diagrams
 
-The following sequence diagrams illustrate the participant interactions, token transfers, state changes, and event emissions for the three primary stream lifecycle operations.
+The following sequence diagrams illustrate the participant interactions, token transfers, state changes, and event emissions for stream creation, lifecycle, and recipient-transfer operations.
 
 #### Create stream (`create_stream`)
 
@@ -145,6 +145,62 @@ sequenceDiagram
     StreamContract-->>Sender: emit Created(sender, recipient, id, token, total_amount, ...)
     StreamContract-->>Sender: return stream id (u64)
     deactivate StreamContract
+```
+
+#### Batch stream creation (`create_streams`)
+
+`create_streams` validates every entry before touching state, makes one token transfer for the summed amount, then stores each stream and emits one `Created` event per entry in input order. Any invalid entry rejects the entire batch without moving tokens, writing storage, or emitting events.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Sender
+    participant StreamContract as Stream Contract
+    participant TokenContract as Token Contract
+
+    Sender->>StreamContract: create_streams(sender, token, entries)
+    activate StreamContract
+    StreamContract->>StreamContract: require sender auth
+    StreamContract->>StreamContract: reject empty batch, then batches over 20 entries
+    StreamContract->>StreamContract: reject invalid sender or token participants
+    loop each entry in input order
+        StreamContract->>StreamContract: reject invalid recipient; then validate amount, schedule, cliff, and future end
+    end
+    StreamContract->>StreamContract: sum amounts with checked overflow and enforce MAX_AMOUNT
+    StreamContract->>StreamContract: reserve ids and enforce stream count capacity
+    StreamContract->>TokenContract: transfer(from: sender, to: stream_contract, amount: combined_total)
+    activate TokenContract
+    TokenContract-->>StreamContract: ok
+    deactivate TokenContract
+    loop each entry in input order
+        StreamContract->>StreamContract: persist Stream (empty reference)
+        StreamContract-->>Sender: emit Created(sender, recipient, id, token, total_amount, ...)
+    end
+    StreamContract->>StreamContract: update stream_count and extend instance TTL
+    StreamContract-->>Sender: return ids in input order (Vec<u64>)
+    deactivate StreamContract
+```
+
+#### Transfer recipient (`transfer_recipient`)
+
+`transfer_recipient(id, new_recipient)` changes who may withdraw the stream's vested balance. The current recipient must authorize the call. The vesting schedule, withdrawn amount, cancellation rights, and sender refund destination are unchanged, and no tokens move.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Recipient as Current Recipient
+    participant StreamContract as Stream Contract
+
+    Recipient->>StreamContract: transfer_recipient(id, new_recipient)
+    activate StreamContract
+    StreamContract->>StreamContract: load Stream (StreamNotFound before authorization)
+    StreamContract->>StreamContract: require current recipient auth
+    StreamContract->>StreamContract: reject new_recipient == contract or current recipient (InvalidParticipant)
+    StreamContract->>StreamContract: update stream.recipient in storage
+    StreamContract-->>Recipient: emit RecipientTransferred(old_recipient, new_recipient, stream_id)
+    StreamContract-->>Recipient: return Ok(())
+    deactivate StreamContract
+    Note over StreamContract: No tokens move; schedule, balances, and sender rights are unchanged
 ```
 
 #### Stream withdrawal (`withdraw` / `withdraw_amount`)
