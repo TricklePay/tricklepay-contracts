@@ -119,6 +119,19 @@ python3 scripts/test_check_markdown_links.py
 The workflow declares `permissions: contents: read`. New jobs must add only the
 permissions they actually need rather than relying on the repository default.
 
+### Linting GitHub Actions workflows
+
+When editing files under `.github/workflows/`, run [`actionlint`](https://github.com/rhysd/actionlint)
+locally (with `shellcheck` installed so inline `run:` blocks are checked too) to
+catch syntax, expression, and shell errors before pushing:
+
+```bash
+# Install actionlint (for example via Homebrew, Go, or a prebuilt release tarball):
+#   brew install actionlint
+#   go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+actionlint .github/workflows/*.yml
+```
+
 The vesting and status property tests use Proptest's default 256 cases per
 property. To run more cases before a release or after changing property-tested
 logic, set `PROPTEST_CASES` for the test command:

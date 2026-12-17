@@ -24,6 +24,8 @@ jobs:
       # Convention: pin actions to full commit SHAs so CI only runs reviewed
       # action code; refresh these pins intentionally when updating actions.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Install Rust
         run: |
@@ -38,6 +40,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
 
       - name: Install Rust
         run: |
@@ -69,6 +73,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
 
       - name: Install Rust
         run: |
@@ -224,7 +230,7 @@ jobs:
             echo "The contract interface has changed. Download the artifacts to update \`docs/interface.txt\`:"
             echo ""
             echo "1. Go to the **Artifacts** section at the bottom of this workflow run"
-            echo "2. Download \`interface-diff-${{ github.sha }}\`"
+            echo "2. Download \`interface-diff-${GITHUB_SHA}\`"
             echo "3. Copy \`interface-generated.txt\` to \`docs/interface.txt\` in your local checkout"
             echo "4. Review the changes in \`interface.diff\`"
             echo ""
@@ -249,6 +255,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
@@ -270,6 +278,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
 
       - name: Install Rust
         run: |
@@ -294,6 +304,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
 
       - name: Install Rust
         run: |
