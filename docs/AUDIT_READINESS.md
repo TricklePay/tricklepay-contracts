@@ -11,6 +11,41 @@ Work through it before engaging an auditor, and re-check any item touched by
 a change since the last audit. An item that cannot be checked off is a gap to
 close first, not something to explain away in the engagement kickoff call.
 
+## Contract scope
+
+Every public entry point on `StreamContract` is in scope for an audit. Keep the
+table below in sync with `contracts/stream/src/contract.rs`;
+`python3 scripts/check-audit-scope.py` fails when a public entry point is
+missing from this list or when a mapped test module does not exist.
+
+| Entry point | Test module | Primary coverage |
+| :--- | :--- | :--- |
+| `create_stream` | [`tests/creation.rs`](../contracts/stream/src/tests/creation.rs) | Validation, schedules, participant checks, ID issuance, and self-streams |
+| `create_stream_with_reference` | [`tests/creation.rs`](../contracts/stream/src/tests/creation.rs) | Reference storage, length bounds, and binary round trips |
+| `create_streams` | [`tests/batch_creation.rs`](../contracts/stream/src/tests/batch_creation.rs) | Atomic validation, single transfer, ID allocation, and events |
+| `transfer_recipient` | [`tests/recipient_transfer.rs`](../contracts/stream/src/tests/recipient_transfer.rs) | Authorization, reassignment, accounting preservation, and events |
+| `withdraw` | [`tests/withdrawal.rs`](../contracts/stream/src/tests/withdrawal.rs) | Full vested withdrawals, cliffs, and repeated draws |
+| `withdraw_many` | [`tests/withdrawal.rs`](../contracts/stream/src/tests/withdrawal.rs) | Batch payouts, duplicate IDs, limits, and atomicity |
+| `withdraw_amount` | [`tests/withdrawal.rs`](../contracts/stream/src/tests/withdrawal.rs) | Partial draws and available-balance boundaries |
+| `withdraw_to` | [`tests/withdrawal.rs`](../contracts/stream/src/tests/withdrawal.rs) | Third-party destinations and destination validation |
+| `topup_stream` | [`tests/topup.rs`](../contracts/stream/src/tests/topup.rs) | Authorization, amount bounds, rate updates, and terminal states |
+| `cancel` | [`tests/cancellation.rs`](../contracts/stream/src/tests/cancellation.rs) | Refund settlement, schedule freezing, and terminal states |
+| `get_stream` | [`tests/views.rs`](../contracts/stream/src/tests/views.rs) | Stream retrieval and view consistency |
+| `cancel_preview` | [`tests/cancellation.rs`](../contracts/stream/src/tests/cancellation.rs) | Side-effect-free cancellation settlement previews |
+| `get_streams` | [`tests/views.rs`](../contracts/stream/src/tests/views.rs) | Ordered batch reads, unknown IDs, and the batch limit |
+| `stream_exists` | [`tests/views.rs`](../contracts/stream/src/tests/views.rs) | Existence checks across known, unknown, and boundary IDs |
+| `withdrawable` | [`tests/views.rs`](../contracts/stream/src/tests/views.rs) | Vested-minus-withdrawn balances across stream states |
+| `withdrawable_many` | [`tests/views.rs`](../contracts/stream/src/tests/views.rs) | Batch availability reads and the batch limit |
+| `rate_per_second` | [`tests/views.rs`](../contracts/stream/src/tests/views.rs) | Rate calculation, rounding, and cancelled streams |
+| `vested` | [`tests/views.rs`](../contracts/stream/src/tests/views.rs) | Linear vesting across lifecycle states |
+| `vested_at` | [`tests/views.rs`](../contracts/stream/src/tests/views.rs) | Projected vesting and cancellation freeze behavior |
+| `locked` | [`tests/views.rs`](../contracts/stream/src/tests/views.rs) | Unvested balance calculations and monotonicity |
+| `remaining_time` | [`tests/views.rs`](../contracts/stream/src/tests/views.rs) | Time-to-end calculations and terminal states |
+| `progress` | [`tests/views.rs`](../contracts/stream/src/tests/views.rs) | Basis-point progress and monotonicity |
+| `status` | [`tests/views.rs`](../contracts/stream/src/tests/views.rs) | Derived lifecycle status transitions |
+| `stream_count` | [`tests/views.rs`](../contracts/stream/src/tests/views.rs) | Monotonic stream ID counter reads |
+| `max_amount` | [`tests/views.rs`](../contracts/stream/src/tests/views.rs) | Maximum accepted amount constant |
+
 ## Invariants
 
 - [ ] **Every contract invariant is written down and still accurate.**
