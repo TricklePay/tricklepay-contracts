@@ -515,6 +515,7 @@ proptest! {
                             start_time: now,
                             end_time,
                             cliff_time,
+                            reference: soroban_sdk::Bytes::new(&env),
                         },
                     ];
                     if let Ok(Ok(ids)) = contract.try_create_streams(

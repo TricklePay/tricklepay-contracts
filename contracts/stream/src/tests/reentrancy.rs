@@ -277,6 +277,7 @@ fn token_reentrancy_during_create_streams_is_rejected_without_state() {
             start_time: 100,
             end_time: 1_100,
             cliff_time: 100,
+            reference: soroban_sdk::Bytes::new(&env),
         },
     ];
     assert!(stream

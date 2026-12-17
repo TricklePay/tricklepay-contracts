@@ -99,6 +99,16 @@ A stream is defined by a total amount and a window of time:
   1100, 100)` opens, and it is the shape most of the contract tests use. Its
   schedule is tabulated under [Example schedule](#example-schedule) below.
 
+- **Batch creation**: `create_streams(sender, token, entries)` opens up to
+  `MAX_BATCH_SIZE` (20) streams in one call from a shared sender and token.
+  Each `StreamInput` entry carries its own recipient, amount, schedule, and
+  optional opaque `reference` (empty `Bytes` when unused, bounded to
+  `MAX_REFERENCE_LENGTH = 64` bytes). An empty batch returns `EmptyBatch`, an
+  oversized batch returns `BatchTooLarge`, and any invalid entry — including a
+  reference over 64 bytes (`ReferenceTooLong`) — rejects the whole batch before
+  funds move. The returned ids follow input order, and `create_stream_with_reference`
+  remains available for a single tagged stream.
+
 - **Withdraw** sends the recipient whatever has vested minus what they have
   already taken. A partial withdrawal (`withdraw_amount`) names a figure
   instead and transfers exactly that, up to the same balance; whatever is left
@@ -118,7 +128,11 @@ A stream is defined by a total amount and a window of time:
   positive payout returns `NothingToWithdraw`.
 - **Cancel** stops a stream early. The recipient keeps everything vested up to
   that moment; the unvested remainder is refunded to the sender. A cancelled
-  stream's vested balance stays claimable.
+  stream's vested balance stays claimable. `cancel_many(ids)` cancels up to 20
+  streams in one call, including streams with different senders (each distinct
+  sender authorizes once). Refunds are returned in input order; duplicate ids
+  after the first contribute `0`. Unknown, already-cancelled, or completed ids
+  fail the whole invocation without changing any stream or moving tokens.
 
 ### Lifecycle sequence diagrams
 
@@ -662,21 +676,21 @@ reassigned.
 
 | Code | Variant                   | Returned when                                                                                                                                                                                                     |
 | ---- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | `StreamNotFound`          | The requested stream id does not exist in storage — either it was never created, or the `create_stream` call that would have assigned it was rejected.                                                             |
+| 1    | `StreamNotFound`          | The requested stream id does not exist in storage — either it was never created, or the `create_stream` call that would have assigned it was rejected. Also returned by `cancel_many` for an unknown id.             |
 | 3    | `InvalidTimeRange`        | `start_time` is not strictly before `end_time` at stream creation.                                                                                                                                                 |
 | 4    | `InvalidAmount`           | `total_amount` is zero or negative at stream creation, or `withdraw_amount` is called with a non-positive amount.                                                                                                  |
 | 5    | `InvalidCliff`            | `cliff_time` falls outside `[start_time, end_time]` at stream creation.                                                                                                                                            |
-| 6    | `AlreadyCancelled`        | `cancel` is called on a stream that has already been cancelled.                                                                                                                                                    |
+| 6    | `AlreadyCancelled`        | `cancel` or `cancel_many` is called on a stream that has already been cancelled.                                                                                                                                   |
 | 7    | `NothingToWithdraw`       | `withdraw` is called when the withdrawable balance is zero (nothing has vested yet, or everything vested has already been withdrawn).                                                                              |
 | 8    | `InsufficientBalance`     | `withdraw_amount` requests more than the withdrawable balance.                                                                                                                                                     |
-| 9    | `StreamAlreadyCompleted`  | `cancel` is called at or after `end_time` — a fully vested stream has nothing unvested to refund.                                                                                                                 |
+| 9    | `StreamAlreadyCompleted`  | `cancel` or `cancel_many` is called at or after `end_time` — a fully vested stream has nothing unvested to refund.                                                                                                |
 | 10   | `AmountTooLarge`          | `total_amount` exceeds `MAX_AMOUNT` (i64::MAX) at stream creation. The cap guarantees vesting arithmetic never overflows.                                                                                         |
 | 11   | `StreamWindowInPast`      | `end_time` is not in the future at stream creation — the window would be entirely in the past, making the stream 100 % vested immediately (use a direct token transfer instead).                                  |
 | 12   | `StreamCountExhausted`    | The stream id counter has reached `u64::MAX` and cannot increment further without wrapping (which would overwrite existing streams). No further streams can be created on this contract instance.                 |
 | 13   | `InvalidParticipant`      | At stream creation, `sender` and `recipient` are the same address, or any of `sender`, `recipient`, or `token` is the stream contract's own address, or the `token` address appears as `sender` or `recipient`. |
-| 14   | `BatchTooLarge`          | `get_streams` is called with more than `MAX_BATCH_SIZE` stream ids in a single request, or `create_streams` is called with more than 20 entries.                                                                     |
+| 14   | `BatchTooLarge`          | `get_streams`, `withdraw_many`, `withdrawable_many`, or `cancel_many` is called with more than `MAX_BATCH_SIZE` stream ids in a single request, or `create_streams` is called with more than 20 entries.             |
 | 15   | `EmptyBatch`             | `create_streams` is called with no entries.                                                                                                                                                                        |
-| 16   | `ReferenceTooLong`        | `create_stream_with_reference` receives more than `MAX_REFERENCE_LENGTH` (64) bytes. No state or tokens change.                                                                                                     |
+| 16   | `ReferenceTooLong`        | `create_stream_with_reference` receives more than `MAX_REFERENCE_LENGTH` (64) bytes, or any `create_streams` entry carries a reference over that limit. No state or tokens change; an oversized batch entry rejects the whole batch. |
 
 **Token contract errors.** When a token `transfer` fails — for example,
 insufficient balance or a missing trustline — the failure surfaces as
@@ -1052,7 +1066,7 @@ See [docs/INTEGRATOR_OPERATIONS.md](docs/INTEGRATOR_OPERATIONS.md) and
 - **No pause or admin:** The contract has no admin key, freeze, or emergency-stop mechanism, so running streams cannot be paused or overridden by a privileged party ([ADR: No Pause, Freeze, or Emergency-Stop Mechanism](docs/DECISIONS.md#adr-no-pause-freeze-or-emergency-stop-mechanism)).
 - **Tokens must be fee-free and non-reentrant:** The contract accepts any SEP-41 token without an allowlist and assumes transfers neither charge fees, rebase, nor re-enter the contract ([THREAT_MODEL.md § Trust assumptions about the token contract](THREAT_MODEL.md#trust-assumptions-about-the-token-contract)).
 - **Timestamps are seconds with no magnitude check:** `start_time`, `end_time`, and `cliff_time` are read as `u64` Unix seconds without bounds validation, so passing milliseconds creates a stream far in the future ([ADR: Do Not Bound Timestamp Magnitude](docs/ADR_TIMESTAMP_MAGNITUDE.md)).
-- **Batch reads are capped at 20:** `get_streams` (and `withdraw_many` / `withdrawable_many`) accept at most 20 stream IDs per call to stay within Soroban ledger resource limits ([THREAT_MODEL.md § Batch reads and cancellation previews](THREAT_MODEL.md#batch-reads-and-cancellation-previews)).
+- **Batch operations are capped at 20:** `get_streams`, `withdraw_many`, `withdrawable_many`, `cancel_many`, and `create_streams` accept at most 20 streams or entries per call to stay within Soroban ledger resource limits ([THREAT_MODEL.md § Batch reads and cancellation previews](THREAT_MODEL.md#batch-reads-and-cancellation-previews)).
 - **Archived entries need restoring:** Stream records and instance storage expire when their Soroban TTL lapses and must be restored on-chain before calls can read or mutate them ([THREAT_MODEL.md § Storage lifetime and archival](THREAT_MODEL.md#storage-lifetime-and-archival)).
 - **Not upgradeable:** The contract is immutable with no proxy or WASM upgrade path, so fixes or new features require deploying a new contract address ([docs/INTEGRATOR_OPERATIONS.md § Redeployment Without Upgradeability](docs/INTEGRATOR_OPERATIONS.md#redeployment-without-upgradeability)).
 
@@ -1074,7 +1088,8 @@ Topics appear first in the encoding; the data fields follow in declaration order
 
 ### `Created`
 
-Emitted by `create_stream` when a new stream is opened successfully.
+Emitted by `create_stream`, `create_stream_with_reference`, and `create_streams`
+when a new stream is opened successfully.
 
 | Field          | Kind  | Type      | Description                                                                                                |
 | -------------- | ----- | --------- | ---------------------------------------------------------------------------------------------------------- |
@@ -1096,11 +1111,14 @@ The optional reference is 64 bytes or fewer and is stored as an opaque
 `Bytes` value. UTF-8 text is recommended for invoice or payroll identifiers,
 but the contract does not validate text encoding or normalize the bytes.
 Call `create_stream_with_reference` to supply it; `create_stream` remains
-unchanged and stores an empty reference.
+unchanged and stores an empty reference. Each `create_streams` entry also
+carries its own `reference`, so a batch can tag each stream independently; one
+entry over 64 bytes rejects the whole batch with `ReferenceTooLong`.
 
 ### `Withdrawn`
 
-Emitted by `withdraw`, `withdraw_amount`, and `withdraw_to` when tokens are transferred.
+Emitted by `withdraw`, `withdraw_amount`, `withdraw_to`, and once per paid
+stream by `withdraw_many` when tokens are transferred.
 
 | Field         | Kind  | Type      | Description                               |
 | ------------- | ----- | --------- | ----------------------------------------- |
@@ -1111,9 +1129,9 @@ Emitted by `withdraw`, `withdraw_amount`, and `withdraw_to` when tokens are tran
 
 ### `Cancelled`
 
-Emitted by `cancel` when a sender stops a stream early. Both sides of the split
-are included so an indexer can record the final state without a follow-up
-`get_stream` call.
+Emitted by `cancel`, and once per cancelled stream by `cancel_many`, when a
+sender stops a stream early. Both sides of the split are included so an indexer
+can record the final state without a follow-up `get_stream` call.
 
 Only `sender` is indexed as a topic. Adding `recipient` would make recipient
 filtering simpler, but would change the event schema and require coordinated
@@ -1335,6 +1353,7 @@ measured resource consumption in the local test environment using Soroban SDK
 | `withdraw` | ~327,290 | ~125,723 | 8 | 4 | Reads stream; writes updated withdrawn balance & bumps TTL; executes token payout transfer |
 | `withdraw_many` (20 ids) | ~5,672,659 | ~1,347,808 | 27 | 23 | One token transfer and `Withdrawn` event per positive stream payout |
 | `cancel` | ~325,373 | ~119,236 | 7 | 4 | Reads stream; writes cancelled flag & adjusted total; bumps TTL; executes token refund transfer |
+| `cancel_many` (20 ids) | ≤12,000,000 | ≤4,500,000 | ≤60 | ≤50 | One sender authorization per distinct sender; one refund transfer and `Cancelled` event per cancelled stream; duplicate ids after the first contribute `0` |
 | `topup_stream` | ~330,000 | ~126,000 | 8 | 4 | Reads & updates stream total; extends instance & stream TTL; executes token deposit transfer |
 | `transfer_recipient` | ≤250,000 | ≤100,000 | ≤6 | ≤6 | Updates the recipient and publishes a transfer event; no tokens move |
 | `get_streams` (1 id) | ~65,457 | ~35,165 | 2 | 0 | Strictly read-only; reads instance & single stream; no state writes or TTL extensions |
@@ -2048,11 +2067,12 @@ isolated and testable:
 | Path                                 | Purpose                                                                                                                                                    |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `contracts/stream/src/lib.rs`        | Crate entry point: the `no_std` declaration and module wiring.                                                                                             |
-| `contracts/stream/src/contract.rs`   | The `#[contract]` / `#[contractimpl]` entry points (`create_stream`, `withdraw`, `cancel`, the views).                                                     |
+| `contracts/stream/src/contract.rs`   | The `#[contract]` / `#[contractimpl]` entry points (`create_stream`, `withdraw`, `cancel`, the views), delegating to area-specific helpers.                |
+| `contracts/stream/src/contract/`     | Internal helpers by area: `batch`, `cancellation`, `creation`, `recipient`, `token`, `topup`, `views`, and `withdrawal`.                                  |
 | `contracts/stream/src/constants.rs`  | Numerical limits and scaling constants (`MAX_AMOUNT`, `BPS_SCALE`, `MAX_BATCH_SIZE`) and their rationale.                                                  |
 | `contracts/stream/src/vesting.rs`    | Pure vesting arithmetic (`vested_amount`, `withdrawable_amount`) that takes plain numbers, with no environment or storage.                                 |
 | `contracts/stream/src/status.rs`     | Pure lifecycle derivation (`stream_status`) from a stream's fields and a timestamp.                                                                        |
-| `contracts/stream/src/types.rs`      | The on-chain `Stream` record and `StreamStatus` enum.                                                                                                      |
+| `contracts/stream/src/types.rs`      | On-chain `Stream` and `StreamInput` records, the `Stream::new` constructor, and the `StreamStatus` enum.                                                  |
 | `contracts/stream/src/storage.rs`    | Persistent storage keys and time-to-live (TTL) management — the single place every ledger entry is read and written.                                       |
 | `contracts/stream/src/events.rs`     | The `Created`, `Withdrawn`, and `Cancelled` event types and their topic layout.                                                                            |
 | `contracts/stream/src/error.rs`      | The `StreamError` enum and its stable integer codes.                                                                                                      |

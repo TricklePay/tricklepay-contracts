@@ -89,6 +89,13 @@ const WITHDRAW_MANY_20_MEM_CEILING: u64 = 4_500_000;
 const WITHDRAW_MANY_20_READ_ENTRIES_CEILING: u32 = 60;
 const WITHDRAW_MANY_20_WRITE_ENTRIES_CEILING: u32 = 50;
 
+/// `cancel_many` at the maximum batch size, with one refund transfer per stream.
+/// Expected to track `withdraw_many` closely, with slightly lower memory use.
+const CANCEL_MANY_20_CPU_CEILING: u64 = 12_000_000;
+const CANCEL_MANY_20_MEM_CEILING: u64 = 4_500_000;
+const CANCEL_MANY_20_READ_ENTRIES_CEILING: u32 = 60;
+const CANCEL_MANY_20_WRITE_ENTRIES_CEILING: u32 = 50;
+
 /// Ceiling limits for `create_streams` at the maximum batch size (20 entries).
 /// Measured: ~1,696,805 CPU instructions, ~754,188 memory bytes, 28 read entries, 24 write entries.
 const CREATE_STREAMS_20_CPU_CEILING: u64 = 2_200_000;
@@ -109,6 +116,7 @@ fn create_streams_batch_20_resource_budget_stays_within_ceiling() {
             start_time: START,
             end_time: END,
             cliff_time: START,
+            reference: Bytes::new(&t.env),
         });
     }
 
@@ -659,6 +667,54 @@ fn withdraw_many_batch_20_resource_budget_stays_within_ceiling() {
         "withdraw_many(20) write entries exceeded ceiling: measured {}, ceiling {}",
         res.write_entries,
         WITHDRAW_MANY_20_WRITE_ENTRIES_CEILING
+    );
+}
+
+#[test]
+fn cancel_many_batch_20_resource_budget_stays_within_ceiling() {
+    let t = StreamTest::setup(20_000);
+    t.set_time(100);
+
+    let mut ids = Vec::new(&t.env);
+    for _ in 0..20 {
+        ids.push_back(t.open_default_stream(1_000));
+    }
+
+    t.set_time(600);
+    t.env.cost_estimate().budget().reset_unlimited();
+
+    let refunds = t.contract.cancel_many(&ids);
+    assert_eq!(refunds.len(), 20);
+    assert_eq!(refunds.get(0), Some(500));
+    assert_eq!(refunds.get(19), Some(500));
+
+    let res = t.env.cost_estimate().resources();
+    let cpu = t.env.cost_estimate().budget().cpu_instruction_cost();
+    let mem = t.env.cost_estimate().budget().memory_bytes_cost();
+    let total_reads = res.disk_read_entries + res.memory_read_entries;
+    assert!(
+        cpu <= CANCEL_MANY_20_CPU_CEILING,
+        "cancel_many(20) CPU budget exceeded ceiling: measured {}, ceiling {}",
+        cpu,
+        CANCEL_MANY_20_CPU_CEILING
+    );
+    assert!(
+        mem <= CANCEL_MANY_20_MEM_CEILING,
+        "cancel_many(20) memory budget exceeded ceiling: measured {}, ceiling {}",
+        mem,
+        CANCEL_MANY_20_MEM_CEILING
+    );
+    assert!(
+        total_reads <= CANCEL_MANY_20_READ_ENTRIES_CEILING,
+        "cancel_many(20) read entries exceeded ceiling: measured {}, ceiling {}",
+        total_reads,
+        CANCEL_MANY_20_READ_ENTRIES_CEILING
+    );
+    assert!(
+        res.write_entries <= CANCEL_MANY_20_WRITE_ENTRIES_CEILING,
+        "cancel_many(20) write entries exceeded ceiling: measured {}, ceiling {}",
+        res.write_entries,
+        CANCEL_MANY_20_WRITE_ENTRIES_CEILING
     );
 }
 

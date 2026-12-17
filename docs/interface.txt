@@ -14,6 +14,10 @@ pub trait Contract {
     ) -> Result<i128, StreamError>;
     fn get_stream(env: soroban_sdk::Env, id: u64) -> Result<Stream, StreamError>;
     fn max_amount(env: soroban_sdk::Env) -> i128;
+    fn cancel_many(
+        env: soroban_sdk::Env,
+        ids: soroban_sdk::Vec<u64>,
+    ) -> Result<soroban_sdk::Vec<i128>, StreamError>;
     fn get_streams(
         env: soroban_sdk::Env,
         ids: soroban_sdk::Vec<u64>,
@@ -106,6 +110,7 @@ pub struct StreamInput {
     pub cliff_time: u64,
     pub end_time: u64,
     pub recipient: soroban_sdk::Address,
+    pub reference: soroban_sdk::Bytes,
     pub start_time: u64,
     pub total_amount: i128,
 }
