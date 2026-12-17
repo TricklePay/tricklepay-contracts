@@ -250,6 +250,73 @@ jobs:
           path: target/wasm32v1-none/release/tricklepay_stream.wasm
           retention-days: 90
 
+  reproducible-wasm:
+    name: Reproducible WASM build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout build A
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: build-a
+          persist-credentials: false
+
+      - name: Checkout build B
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: build-b
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add wasm32v1-none
+
+      - name: Cache cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-reproducible-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Build WASM in separate directories
+        run: |
+          set -euo pipefail
+          (cd build-a && cargo build --locked --release --target wasm32v1-none)
+          (cd build-b && cargo build --locked --release --target wasm32v1-none)
+
+      - name: Compare WASM hashes
+        run: |
+          set -euo pipefail
+          wasm_a="build-a/target/wasm32v1-none/release/tricklepay_stream.wasm"
+          wasm_b="build-b/target/wasm32v1-none/release/tricklepay_stream.wasm"
+          hash_a="$(sha256sum "$wasm_a" | awk '{print $1}')"
+          hash_b="$(sha256sum "$wasm_b" | awk '{print $1}')"
+
+          echo "Build A: sha256:${hash_a}"
+          echo "Build B: sha256:${hash_b}"
+
+          {
+            echo "### Reproducible WASM build"
+            echo ""
+            echo "| Build directory | WASM SHA-256 |"
+            echo "| --- | --- |"
+            echo "| \`build-a\` | \`sha256:${hash_a}\` |"
+            echo "| \`build-b\` | \`sha256:${hash_b}\` |"
+            echo ""
+            if [[ "$hash_a" == "$hash_b" ]]; then
+              echo "The two builds produced the same WASM hash."
+            else
+              echo "The two builds produced different WASM hashes."
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$hash_a" != "$hash_b" ]]; then
+            echo "WASM hash mismatch: build-a=sha256:${hash_a} build-b=sha256:${hash_b}" >&2
+            exit 1
+          fi
+
   deny:
     name: Check dependencies (cargo-deny)
     runs-on: ubuntu-latest
