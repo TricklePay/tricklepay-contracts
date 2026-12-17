@@ -212,6 +212,43 @@ fn topup_pending_stream_succeeds_and_status_remains_pending() {
 }
 
 #[test]
+fn topup_between_start_and_cliff_keeps_cliff_behaviour() {
+    let t = StreamTest::setup(5_000);
+    t.set_time(100);
+    let id = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &600,
+    );
+
+    t.set_time(300);
+    assert_eq!(t.contract.status(&id), StreamStatus::Streaming);
+    assert_eq!(t.contract.withdrawable(&id), 0);
+
+    t.contract.topup_stream(&id, &1_000);
+
+    let stream = t.contract.get_stream(&id);
+    assert_eq!(stream.total_amount, 2_000);
+    assert_eq!(stream.cliff_time, 600);
+    assert_eq!(t.contract.vested(&id), 0);
+    assert_eq!(t.contract.withdrawable(&id), 0);
+
+    t.set_time(599);
+    assert_eq!(t.contract.withdrawable(&id), 0);
+
+    // At the cliff the retroactive amount appears at once, computed from the
+    // new total: 2000 * 500 / 1000 = 1000.
+    t.set_time(600);
+    assert_eq!(t.contract.vested(&id), 1_000);
+    assert_eq!(t.contract.withdrawable(&id), 1_000);
+    assert_eq!(t.contract.get_stream(&id).cliff_time, 600);
+}
+
+#[test]
 fn topup_increases_vested_amount_midstream() {
     let t = StreamTest::setup(5_000);
     t.set_time(100);

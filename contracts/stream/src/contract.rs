@@ -423,7 +423,7 @@ impl StreamContract {
 
     /// Transfers the recipient's full withdrawable balance and returns the amount.
     pub fn withdraw(env: Env, id: u64) -> Result<i128, StreamError> {
-        withdraw_with(&env, id, |available| {
+        withdraw_with(&env, id, None, |available| {
             if available <= 0 {
                 return Err(StreamError::NothingToWithdraw);
             }
@@ -483,7 +483,7 @@ impl StreamContract {
 
     /// Transfers a requested amount up to the recipient's withdrawable balance.
     pub fn withdraw_amount(env: Env, id: u64, amount: i128) -> Result<i128, StreamError> {
-        withdraw_with(&env, id, |available| {
+        withdraw_with(&env, id, None, |available| {
             if amount <= 0 {
                 return Err(StreamError::InvalidAmount);
             }
@@ -537,36 +537,18 @@ impl StreamContract {
         destination: Address,
         amount: i128,
     ) -> Result<i128, StreamError> {
-        let mut stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
-        stream.recipient.require_auth();
-
-        if amount <= 0 {
-            return Err(StreamError::InvalidAmount);
-        }
-        if destination == env.current_contract_address() {
-            return Err(StreamError::InvalidParticipant);
-        }
-
-        let vested = stream.vested_amount(env.ledger().timestamp());
-        let available = vesting::withdrawable_amount(vested, stream.withdrawn);
-        if amount > available {
-            return Err(StreamError::InsufficientBalance);
-        }
-
-        stream.withdrawn += amount;
-        storage::set_stream(&env, id, &stream);
-
-        transfer(
-            &env,
-            &stream.token,
-            &env.current_contract_address(),
-            &destination,
-            amount,
-        );
-
-        events::publish_withdrawn(&env, &stream.recipient, id, amount, &destination);
-
-        Ok(amount)
+        withdraw_with(&env, id, Some(&destination), |available| {
+            if amount <= 0 {
+                return Err(StreamError::InvalidAmount);
+            }
+            if destination == env.current_contract_address() {
+                return Err(StreamError::InvalidParticipant);
+            }
+            if amount > available {
+                return Err(StreamError::InsufficientBalance);
+            }
+            Ok(amount)
+        })
     }
 
     /// Top up an existing stream by adding tokens.
@@ -941,12 +923,15 @@ impl StreamContract {
     }
 }
 
-/// Shared body of [`StreamContract::withdraw`] and
-/// [`StreamContract::withdraw_amount`]. `select` receives the withdrawable
-/// balance and returns the amount to send, or the error to reject with.
+/// Shared body of [`StreamContract::withdraw`],
+/// [`StreamContract::withdraw_amount`] and [`StreamContract::withdraw_to`].
+/// `select` receives the withdrawable balance and returns the amount to send,
+/// or the error to reject with. The payout goes to `destination`, or to the
+/// stream's recipient when it is `None`.
 fn withdraw_with(
     env: &Env,
     id: u64,
+    destination: Option<&Address>,
     select: impl FnOnce(i128) -> Result<i128, StreamError>,
 ) -> Result<i128, StreamError> {
     let mut stream = storage::get_stream(env, id).ok_or(StreamError::StreamNotFound)?;
@@ -958,15 +943,16 @@ fn withdraw_with(
     stream.withdrawn += amount;
     storage::set_stream(env, id, &stream);
 
+    let destination = destination.unwrap_or(&stream.recipient);
     transfer(
         env,
         &stream.token,
         &env.current_contract_address(),
-        &stream.recipient,
+        destination,
         amount,
     );
 
-    events::publish_withdrawn(env, &stream.recipient, id, amount, &stream.recipient);
+    events::publish_withdrawn(env, &stream.recipient, id, amount, destination);
 
     Ok(amount)
 }

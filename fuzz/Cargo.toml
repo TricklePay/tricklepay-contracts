@@ -20,3 +20,9 @@ name = "vesting"
 path = "fuzz_targets/vesting.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "topup_withdraw"
+path = "fuzz_targets/topup_withdraw.rs"
+test = false
+doc = false
