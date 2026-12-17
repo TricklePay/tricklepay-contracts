@@ -95,6 +95,8 @@ The table below lists every target defined in the `Makefile`, along with its pur
 | `coverage-html` | Generates and opens an HTML test coverage report in the browser (`cargo llvm-cov --open`). | Run for detailed line-by-line visual coverage inspection. |
 | `mutants` | Runs mutation testing on pure modules `vesting.rs` and `status.rs` using `cargo-mutants`. | Run to verify test suite thoroughness on pure arithmetic and state logic. |
 | `audit` | Audits dependencies for known security vulnerabilities using `.cargo/audit.toml` (`cargo audit --deny warnings`). | Run when updating dependencies or before releasing. |
+| `machete` | Reports dependencies that no source file uses (`cargo machete`, also run in CI). | Run when adding or removing a dependency. |
+| `typos` | Checks spelling in code, comments and Markdown using `_typos.toml` (`typos`, also run in CI). | Run when editing documentation or doc comments. |
 | `check-markdown-links` | Scans relative Markdown links and heading anchors across documentation files for broken references. | Run when writing or editing documentation files. |
 | `test-markdown-links` | Runs unit tests for `scripts/check-markdown-links.py` (`python3 scripts/test_check_markdown_links.py`). | Run when modifying the Markdown link checker script. |
 | `docs` | Builds Rust documentation for crate packages, treating any rustdoc warnings as errors (`RUSTDOCFLAGS="-D warnings" cargo doc --no-deps`). | Run when updating doc comments on contract items, types, or errors. |
@@ -411,6 +413,36 @@ docs: document the storage lifetime constants
 Issues often suggest a commit message. Use it as written when it fits the
 change. Reference the issue in the commit body or the pull request description
 (`Closes #123`), not in the subject.
+
+An optional scope in parentheses is allowed, for example `test(stream): ...`.
+The allowed types and scopes are listed in
+[`.github/commit-types.json`](.github/commit-types.json); add a scope there in
+the same pull request that first needs it.
+
+Pull request titles become merge commit subjects, so the **PR title** workflow
+checks every title against this format when a pull request is opened or
+edited. The **Linked issue** workflow requires the description to close an open
+issue in this repository with a closing keyword (`Closes #123`, `Fixes #123`
+or `Resolves #123`).
+
+## Spelling and unused dependencies
+
+CI runs [`typos`](https://github.com/crate-ci/typos) over code, comments and
+Markdown, and [`cargo machete`](https://github.com/bnjbvr/cargo-machete) to
+report dependencies no source file uses. Run them locally with `make typos` and
+`make machete`.
+
+- If `typos` flags a correct project term, add it to `[default.extend-words]`
+  in [`_typos.toml`](_typos.toml) with a comment saying what it means.
+- If `cargo machete` flags a dependency that is used in a way it cannot see
+  (for example only inside a macro), ignore it in that crate's `Cargo.toml`
+  with the reason next to it:
+
+  ```toml
+  [package.metadata.cargo-machete]
+  # <crate> is only referenced from generated code.
+  ignored = ["<crate>"]
+  ```
 
 ## How to open a pull request
 

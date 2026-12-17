@@ -1,0 +1,63 @@
+name: PR title
+
+# Checks that the pull request title, which becomes the merge commit subject,
+# follows the format in CONTRIBUTING.md (Commit messages):
+#   <type>: <summary>   or   <type>(<scope>): <summary>
+# Allowed types and scopes live in .github/commit-types.json. The file is read
+# from the base branch through the API, so a pull request cannot widen the list
+# for itself, and no pull request code is checked out or run.
+on:
+  pull_request:
+    types: [opened, edited, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  title:
+    name: Validate PR title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+            const title = (pr.title || '').trim();
+
+            const { data } = await github.rest.repos.getContent({
+              owner, repo, path: '.github/commit-types.json', ref: pr.base.sha,
+            });
+            const { types, scopes } = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+
+            const problems = [];
+            const m = title.match(/^([a-z]+)(?:\(([a-z0-9-]+)\))?!?: (.+)$/);
+            if (!m) {
+              problems.push('The title does not match `<type>: <summary>` or `<type>(<scope>): <summary>`.');
+            } else {
+              const [, type, scope, summary] = m;
+              if (!types.includes(type)) problems.push(`\`${type}\` is not an allowed type. Use one of: ${types.join(', ')}.`);
+              if (scope !== undefined && !scopes.includes(scope)) problems.push(`\`${scope}\` is not an allowed scope. Use one of: ${scopes.join(', ')}, or leave the scope out.`);
+              if (/^[A-Z]/.test(summary)) problems.push('Start the summary with a lowercase letter.');
+              if (/\.$/.test(summary)) problems.push('Do not end the summary with a period.');
+              if (/#\d+/.test(summary)) problems.push('Reference the issue in the description (`Closes #123`), not in the title.');
+            }
+
+            if (problems.length === 0) {
+              core.info(`PR title is valid: ${title}`);
+              return;
+            }
+
+            const message = [
+              `PR title "${title}" does not follow the commit format in CONTRIBUTING.md.`,
+              ...problems.map((p) => `- ${p}`),
+              '',
+              'Examples:',
+              '  fix: reject cancel on a completed stream',
+              '  test(stream): add withdraw_amount boundary tests',
+              '',
+              'Allowed types and scopes are listed in .github/commit-types.json.',
+            ].join('\n');
+            await core.summary.addRaw(message.replace(/\n/g, '\n\n')).write();
+            core.setFailed(message);

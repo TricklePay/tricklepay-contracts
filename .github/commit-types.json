@@ -1,0 +1,5 @@
+{
+  "$comment": "Allowed commit and pull request title types and scopes, as documented in CONTRIBUTING.md (Commit messages). The PR title workflow reads this file from the base branch.",
+  "types": ["feat", "fix", "test", "docs", "refactor", "style", "build", "ci", "chore"],
+  "scopes": ["stream", "tests", "fuzz", "scripts", "docs", "ci", "deps"]
+}

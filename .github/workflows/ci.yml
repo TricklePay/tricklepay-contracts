@@ -274,6 +274,57 @@ jobs:
       - name: Check licenses, bans, and sources
         run: cargo deny check
 
+  machete:
+    name: Unused dependencies (cargo-machete)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # cargo-machete reads manifests and sources only, so no Rust toolchain or
+      # build is needed. A crate it cannot see being used (for example one only
+      # referenced by a macro) is ignored in that crate's Cargo.toml under
+      # [package.metadata.cargo-machete] with a comment giving the reason.
+      - name: Install cargo-machete (prebuilt)
+        env:
+          CARGO_MACHETE_VERSION: "0.10.1"
+          CARGO_MACHETE_SHA256: "785d381985140ffa172246d82089adeb7f2eb9c774d961c48f77a4494023afb5"
+        run: |
+          name="cargo-machete-v${CARGO_MACHETE_VERSION}-x86_64-unknown-linux-musl"
+          curl -sSfL "https://github.com/bnjbvr/cargo-machete/releases/download/v${CARGO_MACHETE_VERSION}/${name}.tar.gz" -o "$RUNNER_TEMP/${name}.tar.gz"
+          echo "${CARGO_MACHETE_SHA256}  $RUNNER_TEMP/${name}.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/${name}.tar.gz" -C "$RUNNER_TEMP"
+          install -m 0755 "$RUNNER_TEMP/${name}/cargo-machete" "$HOME/.cargo/bin/cargo-machete"
+          cargo-machete --version
+
+      - name: Report unused dependencies
+        run: cargo machete
+
+  typos:
+    name: Spelling (typos)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # Project terms and excluded paths live in _typos.toml; `make typos`
+      # runs the same check locally.
+      - name: Install typos (prebuilt)
+        env:
+          TYPOS_VERSION: "1.53.0"
+          TYPOS_SHA256: "e9f7ad767336661a22b4977e929bdb8fef3d3d1ddb630e0cace651058e762681"
+        run: |
+          archive="typos-v${TYPOS_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -sSfL "https://github.com/crate-ci/typos/releases/download/v${TYPOS_VERSION}/${archive}" -o "$RUNNER_TEMP/${archive}"
+          echo "${TYPOS_SHA256}  $RUNNER_TEMP/${archive}" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/typos"
+          tar -xzf "$RUNNER_TEMP/${archive}" -C "$RUNNER_TEMP/typos"
+          install -m 0755 "$RUNNER_TEMP/typos/typos" "$HOME/.cargo/bin/typos"
+          typos --version
+
+      - name: Check spelling
+        run: typos
+
   doc:
     runs-on: ubuntu-latest
     steps:

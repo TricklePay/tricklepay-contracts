@@ -1,0 +1,21 @@
+# Spell checking with typos (https://github.com/crate-ci/typos).
+# CI runs `typos` from the repository root; `make typos` runs the same check.
+# Add a project term here only when typos flags a word that is correct in this
+# repository, with a comment saying what it means.
+
+[files]
+extend-exclude = [
+  # Generated or machine-written files.
+  "Cargo.lock",
+  "target/",
+  "test_snapshots/",
+  "docs/interface.txt",
+  "fuzz/corpus/",
+  "fuzz/artifacts/",
+]
+
+[default.extend-words]
+# Basis points, used for fee and rate parameters.
+bps = "bps"
+# WebAssembly, the contract build target.
+wasm = "wasm"
