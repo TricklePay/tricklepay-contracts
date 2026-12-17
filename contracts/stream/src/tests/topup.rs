@@ -28,6 +28,45 @@ fn topup_increases_total_amount_and_preserves_end_time() {
     assert!(!stream.cancelled);
 }
 
+/// The ledger creation time is immutable metadata, even when later lifecycle
+/// operations update the stream record.
+#[test]
+fn created_at_survives_topup_withdrawal_and_cancel() {
+    let t = StreamTest::setup(5_000);
+    t.set_time(100);
+    let id = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &500,
+        &1_500,
+        &500,
+    );
+
+    let created = t.contract.get_stream(&id);
+    assert_eq!(created.created_at, 100);
+    assert_eq!(created.start_time, 500);
+
+    t.set_time(600);
+    t.contract.topup_stream(&id, &500);
+    let after_topup = t.contract.get_stream(&id);
+    assert_eq!(after_topup.created_at, 100);
+    assert_eq!(after_topup.start_time, 500);
+
+    t.set_time(700);
+    t.contract.withdraw(&id);
+    let after_withdraw = t.contract.get_stream(&id);
+    assert_eq!(after_withdraw.created_at, 100);
+    assert_eq!(after_withdraw.start_time, 500);
+
+    t.set_time(800);
+    t.contract.cancel(&id);
+    let after_cancel = t.contract.get_stream(&id);
+    assert_eq!(after_cancel.created_at, 100);
+    assert_eq!(after_cancel.start_time, 500);
+}
+
 #[test]
 fn topup_transfers_tokens_from_sender_to_contract() {
     let t = StreamTest::setup(5_000);
