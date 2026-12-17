@@ -756,6 +756,13 @@ For the comprehensive table of all available `Makefile` targets, their purposes,
 > `.cargo/audit.toml` because they are not compiled into the deployed WASM.
 > See [`.cargo/AUDIT.md`](.cargo/AUDIT.md) for the full explanation.
 
+Fuzz targets for the vesting arithmetic live under `fuzz/`. `vesting` checks a
+single schedule, and `topup_withdraw` replays a random sequence of top-ups and
+withdrawals, asserting `vested <= total_amount` and `withdrawn <= vested` at
+every step. Run one with `cargo +nightly fuzz run topup_withdraw` (needs
+`cargo install cargo-fuzz`); see
+[CONTRIBUTING.md § Fuzz testing](CONTRIBUTING.md#fuzz-testing).
+
 The release profile keeps Rust overflow checks enabled. This makes arithmetic
 such as `stream.withdrawn += amount` abort on overflow instead of wrapping, so
 removing `overflow-checks = true` would remove a safety check from contract

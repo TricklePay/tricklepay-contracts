@@ -177,6 +177,12 @@ To limit execution time (for example, 60 seconds):
 cargo +nightly fuzz run vesting -- -max_total_time=60
 ```
 
+A second target, `topup_withdraw`, replays a random sequence of top-ups and withdrawals on a model stream and checks after every step that vested never exceeds the total and withdrawn never exceeds vested:
+
+```bash
+cargo +nightly fuzz run topup_withdraw -- -max_total_time=60
+```
+
 
 If you intentionally changed the contract interface, update the snapshot before opening your PR:
 ```bash

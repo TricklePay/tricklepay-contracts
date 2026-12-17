@@ -2,7 +2,7 @@
 
 use soroban_sdk::{vec, Bytes, Event};
 
-use crate::events::{Cancelled, Created, Withdrawn};
+use crate::events::{Cancelled, Created, ToppedUp, Withdrawn};
 
 use crate::{StreamError, StreamStatus};
 
@@ -99,6 +99,53 @@ fn withdraw_to_emits_withdrawn_after_the_payout_transfer() {
     assert_eq!(t.event_publishers(), t.transfer_then_announce());
     assert_eq!(t.token.balance(&destination) - dest_balance_before, 300);
     assert_eq!(t.token.balance(&t.recipient), recipient_balance_before);
+}
+
+/// `topup_stream` announces a top-up only once the deposit is in the contract.
+#[test]
+fn topup_emits_topped_up_after_the_deposit_transfer() {
+    let t = StreamTest::setup(5_000);
+    t.set_time(100);
+    let id = t.open_default_stream(1_000);
+
+    t.contract.topup_stream(&id, &500);
+
+    t.assert_latest_stream_event_topics(
+        ToppedUp {
+            sender: t.sender.clone(),
+            stream_id: id,
+            added_amount: 500,
+            new_total_amount: 1_500,
+            new_end_time: 1_100,
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    );
+    assert_eq!(t.event_publishers(), t.transfer_then_announce());
+}
+
+/// A top-up whose deposit transfer fails publishes no `ToppedUp`, so an
+/// indexer never sees a deposit that did not happen.
+#[test]
+fn topup_with_failed_deposit_publishes_no_events() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+    // The whole balance goes into the stream, so the sender cannot pay a top-up.
+    let id = t.open_default_stream(1_000);
+
+    assert!(t.contract.try_topup_stream(&id, &500).is_err());
+
+    t.assert_no_stream_event_topics(
+        ToppedUp {
+            sender: t.sender.clone(),
+            stream_id: id,
+            added_amount: 500,
+            new_total_amount: 1_500,
+            new_end_time: 1_100,
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    );
+    assert_eq!(t.event_publishers(), vec![&t.env]);
+    assert_eq!(t.contract.get_stream(&id).total_amount, 1_000);
 }
 
 /// `cancel` refunds the sender before announcing the cancellation.
