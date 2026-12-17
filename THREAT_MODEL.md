@@ -237,17 +237,20 @@ still holds rather than re-reading the whole contract from scratch.
   the refund in `cancel` — is sized from `vesting::withdrawable_amount` or
   `vesting::settlement`, both of which derive from `vested_amount`, which is
   itself clamped to `[0, total_amount]` (`vesting.rs`). No path adds to
-  `total_amount` or transfers more than the vested-but-unwithdrawn balance.
+  `total_amount` without adding matching tokens, and no payout transfers more
+  than the vested-but-unwithdrawn balance.
 - **`withdrawn` only increases.** `withdraw_with` is the only writer of this
   field (`contract.rs`) and always does `stream.withdrawn += amount` with a
   non-negative `amount`; nothing ever decrements or resets it.
-- **A cancelled stream never vests further, and cannot be cancelled again.**
-  `cancel` freezes the schedule at the moment of cancellation — `total_amount`
-  is cut down to the vested amount and `end_time` is set to `now`
-  (`contract.rs`, `cancel`) — so `vested_amount` for any later `now` returns
-  the same, already-frozen total. The leading `if stream.cancelled { return
-  Err(StreamError::AlreadyCancelled) }` check makes a second `cancel` a no-op
-  error rather than a second refund.
+- **A cancelled stream never vests further, cannot be cancelled again, and
+  rewrites its schedule in place.** `cancel` sets `total_amount` to the vested
+  amount, clamps `start_time` and `cliff_time` to `min(original, now)`, sets
+  `end_time` to `now`, and marks `cancelled = true` (`contract.rs`, `cancel`).
+  `get_stream` therefore reports the frozen settlement schedule rather than the
+  original one; the original values remain in `Created` and `ToppedUp` events.
+  `vested_amount` for any later `now` returns the same, already-frozen total.
+  The leading `if stream.cancelled { return Err(StreamError::AlreadyCancelled)
+  }` check makes a second `cancel` a no-op error rather than a second refund.
 - **Only the sender may cancel; only the recipient may withdraw.** Enforced by
   `stream.sender.require_auth()` in `cancel` and
   `stream.recipient.require_auth()` in `withdraw_with` (the shared body of
@@ -258,16 +261,19 @@ still holds rather than re-reading the whole contract from scratch.
   the counter with a checked increment that returns
   `StreamError::StreamCountExhausted` instead of wrapping
   (`contract.rs`, `create_stream`; `storage.rs`).
-- **`total_amount` is always positive and within `MAX_AMOUNT`.** Checked once,
-  at creation, before any token moves (`contract.rs`, `create_stream`,
-  `total_amount <= 0` / `total_amount > MAX_AMOUNT`). Nothing after creation
-  can change `total_amount` except `cancel` reducing it downward to the
-  vested amount.
-- **`cliff_time` always falls within `[start_time, end_time]`, and
-  `start_time < end_time`.** Both are checked at creation
-  (`contract.rs`, `create_stream`) and never modified afterward except by
-  `cancel`, which only ever moves them earlier or equal (`start_time.min(now)`,
-  `cliff_time.min(now)`), never outside that relative order.
+- **`total_amount` is positive at creation, within `MAX_AMOUNT`, and may be zero
+  after cancellation when nothing had vested.** The bounds are checked at
+  creation before any token moves (`contract.rs`, `create_stream`).
+  `topup_stream` may increase it within `MAX_AMOUNT`, and `cancel` reduces it to
+  the vested amount, which is zero when cancellation precedes the start or
+  cliff. It is never negative and never exceeds `MAX_AMOUNT`.
+- **`cliff_time` falls within `[start_time, end_time]`, and `start_time <=
+  end_time` after cancellation.** Creation requires `start_time < end_time` and
+  `start_time <= cliff_time <= end_time`. No later operation moves the schedule
+  except `cancel`, which sets `end_time = now` and clamps `start_time` and
+  `cliff_time` to `now`, so all three become `now` when cancellation precedes
+  the original start. The relative ordering still holds, and once cancelled the
+  schedule never changes again.
 
 ## Trust assumptions about the token contract
 
