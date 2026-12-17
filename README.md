@@ -777,8 +777,8 @@ All common contributor tasks are wrapped in the `Makefile`. Run `make` (or
 `make help`) from the repository root to list them:
 
 ```
-  check      Run fmt-check, lint, and test — the same sequence CI runs.
-             Use this before opening a pull request.
+  check      Run the full verification pipeline (manifest, fmt, lint, tests,
+             audit, and interface diff). Use before opening a pull request.
   build      Native debug build (cargo build).
   wasm       Optimised WASM artifact for deployment.
   test       Run the full test suite (cargo test).
@@ -787,7 +787,11 @@ All common contributor tasks are wrapped in the `Makefile`. Run `make` (or
   lint       Lint every target and treat warnings as errors (cargo clippy -D warnings).
   lint-scripts  Check shell syntax and lint scripts with ShellCheck.
   size-budget  Fail when the compiled WASM exceeds wasm-size-budget.txt.
-  audit      Audit dependencies for known vulnerabilities (cargo audit --deny warnings).
+  coverage   Generate test coverage reports using cargo-llvm-cov.
+  coverage-html  Generate HTML test coverage report and open in browser.
+  mutants    Run mutation testing on pure modules (vesting.rs and status.rs).
+  deny       Check licenses, bans, and sources with cargo-deny.
+  audit      Audit dependencies for known vulnerabilities.
   clean      Remove build artifacts (cargo clean).
   deploy     Build, install, and deploy to testnet. Pass an identity: make deploy ID=alice
 ```
@@ -795,17 +799,22 @@ All common contributor tasks are wrapped in the `Makefile`. Run `make` (or
 Quick reference for the most common tasks:
 
 ```bash
-make check          # formatting + lints + tests (mirrors CI)
+make check          # full verification pipeline before a pull request
 make test           # run the test suite only
 make fmt            # auto-format all Rust source files
 make wasm           # produce the release WASM ready for deployment
 make lint-scripts   # check scripts/*.sh with bash -n and ShellCheck
 make size-budget    # check the WASM against wasm-size-budget.txt
-make audit          # check for vulnerable or unmaintained dependencies
+make coverage       # generate test coverage report (needs cargo-llvm-cov)
+make coverage-html  # open HTML coverage report (needs cargo-llvm-cov)
+make mutants        # run mutation testing (needs cargo-mutants)
+make deny           # check licenses, bans, and sources (needs cargo-deny)
+make audit          # check for vulnerable or unmaintained dependencies (needs cargo-audit)
 make deploy ID=alice  # deploy to testnet using a Stellar CLI identity
 ```
 
 For the comprehensive table of all available `Makefile` targets, their purposes, and when to run each, see [CONTRIBUTING.md § Makefile Targets](CONTRIBUTING.md#makefile-targets).
+For installation requirements for optional tooling and which targets CI runs, see [CONTRIBUTING.md § Optional tooling targets](CONTRIBUTING.md#optional-tooling-targets).
 
 > **Dependency audit:** `make audit` runs `cargo audit --deny warnings`.
 > Some transitive Soroban test-host dependencies are allowlisted in
