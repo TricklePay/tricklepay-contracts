@@ -1130,7 +1130,7 @@ Topics appear first in the encoding; the data fields follow in declaration order
 
 ### `Created`
 
-Emitted by `create_stream` when a new stream is opened successfully.
+Emitted by `create_stream`, `create_stream_with_reference`, and `create_streams` when a new stream is opened successfully.
 
 | Field          | Kind  | Type      | Description                                                                                                |
 | -------------- | ----- | --------- | ---------------------------------------------------------------------------------------------------------- |
@@ -1600,8 +1600,8 @@ async function invokeContract(signerKeypair, method, args = []) {
 ### Mutating entry points
 
 All mutating calls require appropriate authorization:
-- `create_stream` and `cancel` require authorization from `sender`.
-- `withdraw` and `withdraw_amount` require authorization from `recipient`.
+- `create_stream`, `create_stream_with_reference`, `create_streams`, `topup_stream`, and `cancel` require authorization from `sender`.
+- `withdraw`, `withdraw_amount`, `withdraw_to`, and `withdraw_many` require authorization from the relevant recipient or recipients.
 
 #### 1. `create_stream`
 Opens a new token stream and pulls `total_amount` into the contract.
@@ -1628,7 +1628,63 @@ const streamId = await invokeContract(senderKeypair, 'create_stream', [
 console.log('Opened stream ID:', streamId); // returns BigInt (u64)
 ```
 
-#### 2. `withdraw`
+#### 2. `create_stream_with_reference`
+Opens a new token stream with an optional opaque `reference`. The reference is stored on the `Stream` record and included in the `Created` event; `create_stream` remains unchanged and stores an empty reference.
+
+The reference is `Bytes` and may hold any value up to 64 bytes (`MAX_REFERENCE_LENGTH`). Longer references fail with `ReferenceTooLong` (error 16) before any token transfer or storage write.
+
+```javascript
+// Argument types:
+// sender: Address
+// recipient: Address
+// token: Address
+// total_amount: i128 (BigInt, base units)
+// start_time: u64 (BigInt, Unix seconds)
+// end_time: u64 (BigInt, Unix seconds)
+// cliff_time: u64 (BigInt, Unix seconds, cliff_time == start_time for no-cliff)
+// reference: Bytes (Uint8Array or Buffer, at most 64 bytes)
+
+const referenceText = 'INV-2026-0042';
+const referenceBytes = new TextEncoder().encode(referenceText);
+if (referenceBytes.length > 64) {
+  throw new Error('reference exceeds the 64 byte contract limit');
+}
+
+const referencedStreamId = await invokeContract(senderKeypair, 'create_stream_with_reference', [
+  nativeToScVal(senderKeypair.publicKey(), { type: 'address' }),
+  nativeToScVal('G_RECIPIENT_ADDRESS...', { type: 'address' }),
+  nativeToScVal('C_TOKEN_CONTRACT_ADDRESS...', { type: 'address' }),
+  nativeToScVal(1_000_000_000n, { type: 'i128' }), // 1,000 tokens (7 decimals)
+  nativeToScVal(1735689600n, { type: 'u64' }),     // 2025-01-01 00:00:00 UTC
+  nativeToScVal(1767225600n, { type: 'u64' }),     // 2026-01-01 00:00:00 UTC
+  nativeToScVal(1735689600n, { type: 'u64' }),     // No cliff (cliff_time == start_time)
+  nativeToScVal(referenceBytes, { type: 'bytes' }),
+]);
+
+// Read the stored reference back from the Stream record.
+const referencedStream = await callView(callerKeypair, 'get_stream', [
+  nativeToScVal(referencedStreamId, { type: 'u64' }),
+]);
+
+// scValToNative returns Bytes as a Uint8Array (or Buffer in Node).
+// The same raw bytes are also returned in the Created event's `reference` field.
+function decodeReference(reference) {
+  const bytes = Uint8Array.from(reference);
+  return {
+    // Decode text references as UTF-8.
+    utf8: new TextDecoder('utf-8', { fatal: false }).decode(bytes),
+    // Decode a hash or other binary reference as a hexadecimal string.
+    hashHex: Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+  };
+}
+
+console.log(decodeReference(referencedStream.reference));
+// { utf8: 'INV-2026-0042', hashHex: '494e562d323032362d30303432' }
+```
+
+For a binary hash reference instead of text, pass the raw digest bytes directly, for example `nativeToScVal(hashBytes, { type: 'bytes' })`; `decodeReference(...).hashHex` then renders the hash. The `fetchCreatedEvents` decoder below returns the same `reference` bytes from the `Created` event, so the same helper works for both `get_stream` and event decoding.
+
+#### 3. `withdraw`
 Transfers the recipient's full accrued withdrawable balance to `recipient`.
 
 ```javascript
@@ -1641,7 +1697,7 @@ const withdrawnAmount = await invokeContract(recipientKeypair, 'withdraw', [
 console.log('Withdrawn amount:', withdrawnAmount); // returns BigInt (i128)
 ```
 
-#### 3. `withdraw_amount`
+#### 4. `withdraw_amount`
 Transfers a partial amount up to the available withdrawable balance.
 
 ```javascript
@@ -1657,7 +1713,7 @@ const paidAmount = await invokeContract(recipientKeypair, 'withdraw_amount', [
 console.log('Transferred amount:', paidAmount); // returns BigInt (i128)
 ```
 
-#### 4. `cancel`
+#### 5. `cancel`
 Cancels the stream, freezes accrued vesting for recipient withdrawal, and refunds unvested remainder to sender.
 
 ```javascript
@@ -1693,6 +1749,7 @@ console.log('Stream record:', {
   cliff_time: stream.cliff_time,     // bigint
   cancelled: stream.cancelled,       // boolean
   created_at: stream.created_at,     // bigint
+  reference: stream.reference,       // Uint8Array (Bytes)
 });
 ```
 
@@ -1879,6 +1936,7 @@ async function fetchCreatedEvents(server, contractId, startLedger) {
       endTime: data.end_time,        // bigint (u64)
       cliffTime: data.cliff_time,    // bigint (u64)
       createdAt: data.created_at,    // bigint (u64)
+      reference: data.reference,     // Uint8Array (Bytes; decode as UTF-8 or hex)
     };
   });
 
