@@ -90,6 +90,7 @@ fn reference_survives_topup_transfer_cancel_and_batch_read() {
             .get_streams(&soroban_sdk::vec![&t.env, id])
             .get(0)
             .unwrap()
+            .unwrap()
             .reference,
         reference
     );

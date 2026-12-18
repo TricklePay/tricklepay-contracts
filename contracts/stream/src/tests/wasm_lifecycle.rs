@@ -176,7 +176,7 @@ fn compiled_wasm_stream_cancellation_lifecycle() {
     // 4. Advance time to t = 700 and check cancel preview
     env.ledger().set_timestamp(700);
     // At t = 700: 600 vested, 500 withdrawn -> 100 recipient claimable, 400 sender refund
-    let preview = client.cancel_preview(&stream_id);
+    let preview = client.cancel_preview(&stream_id, &700);
     assert_eq!(preview.recipient_remaining, 100);
     assert_eq!(preview.refund, 400);
 
@@ -491,6 +491,8 @@ fn compiled_wasm_create_stream_with_reference_lifecycle() {
         &100,
         &reference,
     );
+    // The next contract call replaces the event log.
+    let published = env.events().all();
     assert_eq!(client.get_stream(&id).reference, reference);
 
     let expected = Created {
@@ -506,7 +508,7 @@ fn compiled_wasm_create_stream_with_reference_lifecycle() {
         reference: reference.clone(),
     }
     .to_xdr(&env, &contract_id);
-    let actual = env.events().all().events().last().unwrap();
+    let actual = published.events().last().unwrap();
     let xdr::ContractEventBody::V0(actual_body) = &actual.body;
     let xdr::ContractEventBody::V0(expected_body) = &expected.body;
     assert_eq!(actual.type_, expected.type_);
@@ -567,7 +569,8 @@ fn compiled_wasm_transfer_recipient_lifecycle() {
         stream_id: id,
     }
     .to_xdr(&env, &contract_id);
-    let actual = env.events().all().events().last().unwrap();
+    let published = env.events().all();
+    let actual = published.events().last().unwrap();
     let xdr::ContractEventBody::V0(actual_body) = &actual.body;
     let xdr::ContractEventBody::V0(expected_body) = &expected.body;
     assert_eq!(actual.type_, expected.type_);

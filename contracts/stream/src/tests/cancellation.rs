@@ -259,7 +259,7 @@ fn cancel_preview_matches_cancel_after_midstream_topup() {
     let recipient_balance_before = t.token.balance(&t.recipient);
     let contract_balance_before = t.token.balance(&t.contract.address);
 
-    let preview = t.contract.cancel_preview(&id);
+    let preview = t.contract.cancel_preview(&id, &600);
     assert_eq!(
         preview,
         Settlement {
@@ -317,7 +317,7 @@ fn cancel_preview_matches_cancel_after_topup_before_start_time() {
     let recipient_balance_before = t.token.balance(&t.recipient);
     let contract_balance_before = t.token.balance(&t.contract.address);
 
-    let preview = t.contract.cancel_preview(&id);
+    let preview = t.contract.cancel_preview(&id, &100);
     assert_eq!(
         preview,
         Settlement {
