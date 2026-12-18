@@ -1,15 +1,15 @@
 # Design: batch stream creation
 
-**Status:** Proposed  
+**Status:** Accepted — implemented in [`create_streams` in `contract.rs`](../contracts/stream/src/contract.rs) with tests in [`batch_creation.rs`](../contracts/stream/src/tests/batch_creation.rs)  
 **Related Issues:** #551  
 **Author:** Design Team  
-**Date:** 2026-10-25
+**Date:** 2026-10-25 (Accepted 2026-12-17)
 
-This document proposes `create_streams` for payroll and grant disbursements.
-It is a design only; the existing `create_stream` entry point remains
-unchanged.
+This document defines `create_streams` for payroll and grant disbursements.
+It is implemented in the contract, while `create_stream` keeps its existing
+call shape and single-stream behavior.
 
-## Proposed signature
+## Signature
 
 Use one shared sender and token, with each entry carrying its own recipient,
 amount, and schedule:
@@ -34,9 +34,8 @@ pub fn create_streams(
 
 The returned ids correspond to entries in input order. The batch is limited
 to **20 entries**; this bounds validation work, storage writes, event
-publication, and transaction resource use. An empty batch returns a proposed
-`EmptyBatch` error (new code 15); an oversized batch returns
-`BatchTooLarge` (code 14).
+publication, and transaction resource use. An empty batch returns `EmptyBatch`
+(code 15); an oversized batch returns `BatchTooLarge` (code 14).
 
 ## Validation and effects
 
@@ -64,9 +63,26 @@ failure likewise fails the transaction before stream writes; Soroban
 transaction atomicity rolls back any effects if a later operation fails.
 
 After validation, transfer the combined amount from `sender` to the contract
-once. Then store each stream, advance the id counter by the number of entries,
-and publish one existing `Created` event per stream in input order, after the
-funding transfer. There is no separate batch event.
+once. Then, in input order, store each stream and publish its `Created` event,
+advance the id counter by the number of entries, and extend the contract's
+instance TTL. There is no separate batch event.
+
+## Implementation notes
+
+The shipped behavior matches the validation order, all-or-nothing semantics,
+returned id ordering, event ordering, and resource bounds described above.
+The implementation adds these details that were not part of the original
+proposal:
+
+- A successful batch extends the contract instance TTL, matching
+  `create_stream`'s storage lifetime behavior.
+- `Stream` and `Created` now include `created_at` and `reference`.
+  Batch-created streams use the current ledger timestamp for `created_at` and
+  an empty `reference`, because `create_streams` does not accept per-entry
+  references.
+- Each `Created` event is published immediately after its stream is stored,
+  and the stream counter is updated after the loop. This produces the same
+  final storage state and event order described above.
 
 ## Fees and resource use
 

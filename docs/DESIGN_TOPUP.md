@@ -1,6 +1,6 @@
 # Design: Topping Up an Existing Stream
 
-**Status:** Accepted — implemented in [`topup_stream`](../contracts/stream/src/contract.rs#L344) with tests in [`topup.rs`](../contracts/stream/src/tests/topup.rs)  
+**Status:** Accepted — implemented in [`topup_stream` in `contract.rs`](../contracts/stream/src/contract.rs) with tests in [`topup.rs`](../contracts/stream/src/tests/topup.rs)  
 **Related Issues:** #455, #635  
 **Author:** Design Team  
 **Date:** 2026-10-20 (Accepted 2026-11-20)
@@ -69,7 +69,7 @@ Add tokens without changing `end_time`, increasing the vesting rate.
 
 #### Recommendation: Option B — Increase Rate (Preserve Duration)
 
-**The shipped design implements Option B in [`topup_stream`](../contracts/stream/src/contract.rs#L344): topping up increases `total_amount` while keeping `end_time` (and `start_time` / `cliff_time`) unchanged.**
+**The shipped design implements Option B in [`topup_stream` in `contract.rs`](../contracts/stream/src/contract.rs): topping up increases `total_amount` while keeping `end_time` (and `start_time` / `cliff_time`) unchanged.**
 
 **Why Option B shipped:**
 - **Linear vesting formula stays intact:** Keeping `start_time`, `cliff_time`, and `end_time` fixed preserves `vested_amount = total_amount * elapsed / duration` without piecewise rate segments or cliff discontinuities.
