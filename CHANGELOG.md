@@ -92,6 +92,8 @@ contract.
 - **ABI:** Added `rate_per_second(id) -> i128`, rounding down by stream duration and returning `0` for cancelled streams.
 - **ABI:** Added `withdrawable_many(ids) -> Vec<i128>`, returning zero for unknown ids and enforcing `MAX_BATCH_SIZE`.
 - **ABI:** Added `withdraw_many(ids) -> Vec<i128>` with per-stream transfers and events, one authorization per distinct recipient, and `NothingToWithdraw` when the batch pays nothing.
+- **ABI:** `StreamInput` now includes an optional `reference: Bytes` field. `create_streams` stores and emits each entry's reference and rejects the entire batch with `ReferenceTooLong` when any entry exceeds `MAX_REFERENCE_LENGTH` (64 bytes).
+- **ABI:** Added `cancel_many(ids) -> Vec<i128>` to cancel up to `MAX_BATCH_SIZE` streams in one call, authorizing each distinct sender once and returning refunds in input order. Unknown, already-cancelled, or completed ids reject the whole batch; duplicate ids after the first contribute `0`.
 - **ABI:** Added `remaining_time(id) -> u64`, returning seconds until the stream ends using ledger time and `0` for completed or cancelled streams.
 - **ABI:** Added `withdraw_to(id, destination, amount) -> i128` entry point allowing the stream recipient to withdraw vested tokens directly to a designated address.
 - **ABI:** Extended `Withdrawn` event payload with `destination: Address` recording the address receiving the transferred tokens.
@@ -102,6 +104,8 @@ contract.
 
 ### Changed
 
+- **non-ABI:** Added `Stream::new` to build newly created stream records with `withdrawn: 0` and `cancelled: false`; all creation paths now use it.
+- **non-ABI:** Split `contract.rs` helpers into area-specific modules under `contract/` while keeping every public entry point in the `#[contractimpl]` block. No behavior, ABI, or interface snapshot changes.
 - **non-ABI:** Added JavaScript SDK invocation, view query, and event decoding examples to the README.
 - **non-ABI:** Added a Mermaid state transition diagram for `StreamStatus` to the README, distinguishing time-driven vs transaction-driven triggers.
 - **non-ABI:** Documented the storage TTL extension split between individual stream views and read-only views (`get_streams`, `cancel_preview`) across storage docs, the threat model, and the README, with a test pinning `get_streams` against TTL decay.

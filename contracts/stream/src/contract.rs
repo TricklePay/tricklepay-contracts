@@ -1,12 +1,20 @@
-use soroban_sdk::{contract, contractimpl, token::TokenClient, Address, Bytes, Env, Vec};
+use soroban_sdk::{contract, contractimpl, Address, Bytes, Env, Vec};
 
-pub use crate::constants::{BPS_SCALE, MAX_AMOUNT, MAX_BATCH_SIZE, MAX_REFERENCE_LENGTH};
 use crate::error::StreamError;
-use crate::events;
-use crate::status;
-use crate::storage;
 use crate::types::{Stream, StreamInput, StreamStatus};
 use crate::vesting;
+
+mod batch;
+mod cancellation;
+mod creation;
+mod recipient;
+mod token;
+mod topup;
+mod views;
+mod withdrawal;
+
+#[cfg(test)]
+pub(crate) use batch::authorize_once as authorize_recipient_once;
 
 #[contract]
 pub struct StreamContract;
@@ -43,7 +51,7 @@ impl StreamContract {
     ///    `sender`, `recipient`, or `token` is this contract's own address.
     /// 3. **Amount** — [`StreamError::InvalidAmount`] if `total_amount` is not
     ///    positive, then [`StreamError::AmountTooLarge`] if it exceeds
-    ///    [`MAX_AMOUNT`].
+    ///    [`crate::MAX_AMOUNT`].
     /// 4. **Schedule** — [`StreamError::InvalidTimeRange`] if `start_time` is
     ///    not strictly before `end_time`, then [`StreamError::InvalidCliff`]
     ///    if `cliff_time` falls outside `[start_time, end_time]`, then
@@ -93,83 +101,22 @@ impl StreamContract {
         cliff_time: u64,
     ) -> Result<u64, StreamError> {
         sender.require_auth();
-
-        // 1. Participants. Identity is the most fundamental precondition and
-        //    these are pure comparisons, so they run first.
-        //
-        //    This contract's own address is not valid in any role. Each case
-        //    fails differently — an unclaimable recipient, a token with no
-        //    `transfer` entry point, a sender drawing on the holdings that
-        //    back every other stream — so all three are refused here.
-        let this = env.current_contract_address();
-        if sender == this || recipient == this || token == this {
-            return Err(StreamError::InvalidParticipant);
-        }
-
-        // 2. Amount.
-        if total_amount <= 0 {
-            return Err(StreamError::InvalidAmount);
-        }
-        if total_amount > MAX_AMOUNT {
-            return Err(StreamError::AmountTooLarge);
-        }
-        // 3. Schedule.
-        if start_time >= end_time {
-            return Err(StreamError::InvalidTimeRange);
-        }
-        if cliff_time < start_time || cliff_time > end_time {
-            return Err(StreamError::InvalidCliff);
-        }
-        // Reject a window that is entirely in the past. A stream whose
-        // end_time has already passed would be 100 % vested on creation —
-        // effectively an immediate transfer with extra ceremony. Callers who
-        // genuinely need that should use a token transfer directly.
-        let created_at = env.ledger().timestamp();
-        if end_time <= created_at {
-            return Err(StreamError::StreamWindowInPast);
-        }
-
-        // 4. Capacity. Reserve the id before any tokens move. The counter is
-        //    the source of every id and never reuses one, so if it were
-        //    allowed to wrap the next stream would be written over a record
-        //    that already exists. Checking here means an exhausted counter
-        //    costs the caller nothing.
-        let id = storage::stream_count(&env);
-        let next_id = id.checked_add(1).ok_or(StreamError::StreamCountExhausted)?;
-
-        // Effects. Every rejection above returns before this point, so a
-        // failed creation never moves tokens or touches storage.
-        TokenClient::new(&env, &token).transfer(
-            &sender,
-            env.current_contract_address(),
-            &total_amount,
-        );
-
-        let stream = Stream {
+        creation::create_stream(
+            &env,
             sender,
             recipient,
             token,
             total_amount,
-            withdrawn: 0,
             start_time,
             end_time,
             cliff_time,
-            cancelled: false,
-            created_at,
-            reference: Bytes::new(&env),
-        };
-        storage::set_stream(&env, id, &stream);
-        storage::set_stream_count(&env, next_id);
-        storage::extend_instance_ttl(&env);
-
-        events::publish_created(&env, id, &stream);
-
-        Ok(id)
+            None,
+        )
     }
 
     /// Open a stream with an optional opaque payroll or invoice reference.
     ///
-    /// `reference` is bounded to [`MAX_REFERENCE_LENGTH`] bytes. It may contain
+    /// `reference` is bounded to [`crate::MAX_REFERENCE_LENGTH`] bytes. It may contain
     /// any bytes; UTF-8 encoding is recommended for human-readable identifiers
     /// but is not required or enforced. The reference is stored on the stream
     /// and published in the `Created` event. Existing `create_stream` callers
@@ -187,73 +134,28 @@ impl StreamContract {
         reference: Bytes,
     ) -> Result<u64, StreamError> {
         sender.require_auth();
-
-        if reference.len() > MAX_REFERENCE_LENGTH {
-            return Err(StreamError::ReferenceTooLong);
-        }
-
-        let this = env.current_contract_address();
-        if sender == this || recipient == this || token == this {
-            return Err(StreamError::InvalidParticipant);
-        }
-        if total_amount <= 0 {
-            return Err(StreamError::InvalidAmount);
-        }
-        if total_amount > MAX_AMOUNT {
-            return Err(StreamError::AmountTooLarge);
-        }
-        if start_time >= end_time {
-            return Err(StreamError::InvalidTimeRange);
-        }
-        if cliff_time < start_time || cliff_time > end_time {
-            return Err(StreamError::InvalidCliff);
-        }
-
-        let created_at = env.ledger().timestamp();
-        if end_time <= created_at {
-            return Err(StreamError::StreamWindowInPast);
-        }
-
-        let id = storage::stream_count(&env);
-        let next_id = id.checked_add(1).ok_or(StreamError::StreamCountExhausted)?;
-
-        TokenClient::new(&env, &token).transfer(
-            &sender,
-            env.current_contract_address(),
-            &total_amount,
-        );
-
-        let stream = Stream {
+        creation::create_stream(
+            &env,
             sender,
             recipient,
             token,
             total_amount,
-            withdrawn: 0,
             start_time,
             end_time,
             cliff_time,
-            cancelled: false,
-            created_at,
-            reference,
-        };
-        storage::set_stream(&env, id, &stream);
-        storage::set_stream_count(&env, next_id);
-        storage::extend_instance_ttl(&env);
-
-        events::publish_created(&env, id, &stream);
-
-        Ok(id)
+            Some(reference),
+        )
     }
 
     /// Open several streams from one `sender` and `token` in a single call.
     ///
-    /// Each [`StreamInput`] entry carries its own recipient, amount, and
-    /// schedule; the batch is funded by one token transfer of the summed
-    /// amounts. The returned ids correspond to entries in input order.
+    /// Each [`StreamInput`] entry carries its own recipient, amount, schedule,
+    /// and optional reference; the batch is funded by one token transfer of the
+    /// summed amounts. The returned ids correspond to entries in input order.
     ///
     /// # All-or-nothing validation
     ///
-    /// The batch is limited to between 1 and [`MAX_BATCH_SIZE`] entries. An
+    /// The batch is limited to between 1 and [`crate::MAX_BATCH_SIZE`] entries. An
     /// empty batch returns [`StreamError::EmptyBatch`], an oversized one
     /// [`StreamError::BatchTooLarge`]. **Any invalid entry rejects the entire
     /// batch**: no ids are consumed, no streams are written, no token transfer
@@ -266,18 +168,20 @@ impl StreamContract {
     /// 3. **Shared participants** — [`StreamError::InvalidParticipant`] if
     ///    `sender` or `token` is this contract's own address, or if `token` is
     ///    the `sender`.
-    /// 4. **Entries, in input order** — participant addresses (the recipient
+    /// 4. **Entries, in input order** — reference length
+    ///    ([`StreamError::ReferenceTooLong`] when longer than
+    ///    [`crate::MAX_REFERENCE_LENGTH`]), participant addresses (the recipient
     ///    must differ from the sender and be neither this contract's address
     ///    nor the token), then amount, schedule, cliff, and future end time,
     ///    using the same rules as `create_stream`.
     /// 5. **Combined amount** — [`StreamError::AmountTooLarge`] if summing the
-    ///    entries overflows `i128` or exceeds [`MAX_AMOUNT`].
+    ///    entries overflows `i128` or exceeds [`crate::MAX_AMOUNT`].
     /// 6. **Capacity** — [`StreamError::StreamCountExhausted`] if the id counter
     ///    cannot allocate every entry without overflowing `u64`.
     ///
     /// After validation the combined amount is transferred once from `sender`
     /// to the contract, then each stream is stored and one existing
-    /// [`events::Created`] event is published per stream in input order. There
+    /// [`crate::events::Created`] event is published per stream in input order. There
     /// is no separate batch event.
     pub fn create_streams(
         env: Env,
@@ -286,93 +190,7 @@ impl StreamContract {
         entries: Vec<StreamInput>,
     ) -> Result<Vec<u64>, StreamError> {
         sender.require_auth();
-
-        // 1. Batch shape. Both bounds are checked before any per-entry work so
-        //    an empty or oversized request costs the caller almost nothing.
-        if entries.is_empty() {
-            return Err(StreamError::EmptyBatch);
-        }
-        if entries.len() > MAX_BATCH_SIZE {
-            return Err(StreamError::BatchTooLarge);
-        }
-
-        // 2. Shared participants. This contract's own address is never valid in
-        //    either role, and the token cannot also be the sender.
-        let this = env.current_contract_address();
-        if sender == this || token == this || token == sender {
-            return Err(StreamError::InvalidParticipant);
-        }
-
-        // 3. Every entry, in input order. A batch is accepted only if all of
-        //    its entries are valid, so a single failure rejects the lot.
-        let now = env.ledger().timestamp();
-        for entry in entries.iter() {
-            if entry.recipient == this || entry.recipient == token || entry.recipient == sender {
-                return Err(StreamError::InvalidParticipant);
-            }
-            if entry.total_amount <= 0 {
-                return Err(StreamError::InvalidAmount);
-            }
-            if entry.total_amount > MAX_AMOUNT {
-                return Err(StreamError::AmountTooLarge);
-            }
-            if entry.start_time >= entry.end_time {
-                return Err(StreamError::InvalidTimeRange);
-            }
-            if entry.cliff_time < entry.start_time || entry.cliff_time > entry.end_time {
-                return Err(StreamError::InvalidCliff);
-            }
-            if entry.end_time <= now {
-                return Err(StreamError::StreamWindowInPast);
-            }
-        }
-
-        // 4. Combined amount. The checked sum keeps the single transfer inside
-        //    the supported amount ceiling.
-        let mut total: i128 = 0;
-        for entry in entries.iter() {
-            total = total
-                .checked_add(entry.total_amount)
-                .ok_or(StreamError::AmountTooLarge)?;
-            if total > MAX_AMOUNT {
-                return Err(StreamError::AmountTooLarge);
-            }
-        }
-
-        // 5. Capacity. Reserve every id before any tokens move.
-        let start_id = storage::stream_count(&env);
-        let next_id = start_id
-            .checked_add(u64::from(entries.len()))
-            .ok_or(StreamError::StreamCountExhausted)?;
-
-        // Effects. Every rejection above returns before this point, so a failed
-        // batch never moves tokens or touches storage.
-        TokenClient::new(&env, &token).transfer(&sender, env.current_contract_address(), &total);
-
-        let mut ids = Vec::new(&env);
-        for (offset, entry) in entries.iter().enumerate() {
-            let id = start_id + offset as u64;
-            let stream = Stream {
-                sender: sender.clone(),
-                recipient: entry.recipient,
-                token: token.clone(),
-                total_amount: entry.total_amount,
-                withdrawn: 0,
-                start_time: entry.start_time,
-                end_time: entry.end_time,
-                cliff_time: entry.cliff_time,
-                cancelled: false,
-                created_at: now,
-                reference: Bytes::new(&env),
-            };
-            storage::set_stream(&env, id, &stream);
-            events::publish_created(&env, id, &stream);
-            ids.push_back(id);
-        }
-        storage::set_stream_count(&env, next_id);
-        storage::extend_instance_ttl(&env);
-
-        Ok(ids)
+        creation::create_streams(&env, sender, token, entries)
     }
 
     /// Transfer the right to receive this stream to `new_recipient`.
@@ -405,25 +223,12 @@ impl StreamContract {
         id: u64,
         new_recipient: Address,
     ) -> Result<(), StreamError> {
-        let mut stream = storage::get_stream_readonly(&env, id).ok_or(StreamError::StreamNotFound)?;
-        stream.recipient.require_auth();
-
-        if new_recipient == env.current_contract_address() || new_recipient == stream.recipient {
-            return Err(StreamError::InvalidParticipant);
-        }
-
-        let old_recipient = stream.recipient.clone();
-        stream.recipient = new_recipient.clone();
-        storage::set_stream(&env, id, &stream);
-
-        events::publish_recipient_transferred(&env, &old_recipient, &new_recipient, id);
-
-        Ok(())
+        recipient::transfer_recipient(&env, id, new_recipient)
     }
 
     /// Transfers the recipient's full withdrawable balance and returns the amount.
     pub fn withdraw(env: Env, id: u64) -> Result<i128, StreamError> {
-        withdraw_with(&env, id, None, |available| {
+        withdrawal::withdraw_with(&env, id, None, |available| {
             if available <= 0 {
                 return Err(StreamError::NothingToWithdraw);
             }
@@ -442,48 +247,14 @@ impl StreamContract {
     ///
     /// Each positive payout makes one token transfer and emits one
     /// `Withdrawn` event. The batch accepts at most
-    /// [`MAX_BATCH_SIZE`] ids.
+    /// [`crate::MAX_BATCH_SIZE`] ids.
     pub fn withdraw_many(env: Env, ids: Vec<u64>) -> Result<Vec<i128>, StreamError> {
-        check_batch_size(&ids)?;
-
-        let now = env.ledger().timestamp();
-        let mut authorized_recipients = Vec::new(&env);
-        let mut amounts = Vec::new(&env);
-        let mut paid_any = false;
-
-        for id in ids {
-            let mut stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
-
-            authorize_recipient_once(&mut authorized_recipients, &stream.recipient);
-
-            let vested = stream.vested_amount(now);
-            let amount = vesting::withdrawable_amount(vested, stream.withdrawn);
-            amounts.push_back(amount);
-
-            if amount > 0 {
-                stream.withdrawn += amount;
-                storage::set_stream(&env, id, &stream);
-                transfer(
-                    &env,
-                    &stream.token,
-                    &env.current_contract_address(),
-                    &stream.recipient,
-                    amount,
-                );
-                events::publish_withdrawn(&env, &stream.recipient, id, amount, &stream.recipient);
-                paid_any = true;
-            }
-        }
-
-        if !paid_any {
-            return Err(StreamError::NothingToWithdraw);
-        }
-        Ok(amounts)
+        withdrawal::withdraw_many(&env, ids)
     }
 
     /// Transfers a requested amount up to the recipient's withdrawable balance.
     pub fn withdraw_amount(env: Env, id: u64, amount: i128) -> Result<i128, StreamError> {
-        withdraw_with(&env, id, None, |available| {
+        withdrawal::withdraw_with(&env, id, None, |available| {
             if amount <= 0 {
                 return Err(StreamError::InvalidAmount);
             }
@@ -537,7 +308,7 @@ impl StreamContract {
         destination: Address,
         amount: i128,
     ) -> Result<i128, StreamError> {
-        withdraw_with(&env, id, Some(&destination), |available| {
+        withdrawal::withdraw_with(&env, id, Some(&destination), |available| {
             if amount <= 0 {
                 return Err(StreamError::InvalidAmount);
             }
@@ -569,51 +340,7 @@ impl StreamContract {
     /// - [`StreamError::StreamAlreadyCompleted`] if the stream is already complete (`now >= end_time`).
     /// - [`StreamError::AmountTooLarge`] if `stream.total_amount + added_amount > MAX_AMOUNT`.
     pub fn topup_stream(env: Env, id: u64, added_amount: i128) -> Result<(), StreamError> {
-        if added_amount <= 0 {
-            return Err(StreamError::InvalidAmount);
-        }
-
-        let mut stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
-        stream.sender.require_auth();
-
-        if stream.cancelled {
-            return Err(StreamError::AlreadyCancelled);
-        }
-
-        let now = env.ledger().timestamp();
-        if now >= stream.end_time {
-            return Err(StreamError::StreamAlreadyCompleted);
-        }
-
-        let new_total = stream
-            .total_amount
-            .checked_add(added_amount)
-            .ok_or(StreamError::AmountTooLarge)?;
-
-        if new_total > MAX_AMOUNT {
-            return Err(StreamError::AmountTooLarge);
-        }
-
-        TokenClient::new(&env, &stream.token).transfer(
-            &stream.sender,
-            env.current_contract_address(),
-            &added_amount,
-        );
-
-        stream.total_amount = new_total;
-        storage::set_stream(&env, id, &stream);
-        storage::extend_instance_ttl(&env);
-
-        events::publish_topped_up(
-            &env,
-            &stream.sender,
-            id,
-            added_amount,
-            new_total,
-            stream.end_time,
-        );
-
-        Ok(())
+        topup::topup_stream(&env, id, added_amount)
     }
 
     /// Cancel a stream and refund the unvested remainder to the sender.
@@ -655,50 +382,25 @@ impl StreamContract {
     /// let refund_amount = client.cancel(&stream_id);
     /// ```
     pub fn cancel(env: Env, id: u64) -> Result<i128, StreamError> {
-        let mut stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
-        stream.sender.require_auth();
+        cancellation::cancel(&env, id)
+    }
 
-        if stream.cancelled {
-            return Err(StreamError::AlreadyCancelled);
-        }
-
-        let now = env.ledger().timestamp();
-
-        if now >= stream.end_time {
-            return Err(StreamError::StreamAlreadyCompleted);
-        }
-        let vested = stream.vested_amount(now);
-        let settlement = vesting::settlement(stream.total_amount, vested, stream.withdrawn);
-
-        // Freeze the stream at the vested amount. With the total reduced to
-        // what has vested and the window closed at `now`, no further tokens
-        // vest, but the recipient can still withdraw their accrued share.
-        stream.total_amount = vested;
-        stream.start_time = stream.start_time.min(now);
-        stream.cliff_time = stream.cliff_time.min(now);
-        stream.end_time = now;
-        stream.cancelled = true;
-        storage::set_stream(&env, id, &stream);
-
-        if settlement.refund > 0 {
-            transfer(
-                &env,
-                &stream.token,
-                &env.current_contract_address(),
-                &stream.sender,
-                settlement.refund,
-            );
-        }
-
-        events::publish_cancelled(
-            &env,
-            &stream.sender,
-            id,
-            settlement.recipient_remaining,
-            settlement.refund,
-        );
-
-        Ok(settlement.refund)
+    /// Cancel several streams and refund each sender's unvested remainder.
+    ///
+    /// Mixed senders are allowed; each distinct sender must authorize the call
+    /// once. Refunds follow input order. Duplicate ids are processed in order,
+    /// so only the first occurrence cancels a given stream and later duplicates
+    /// contribute `0`. Unknown ids fail the whole invocation with
+    /// [`StreamError::StreamNotFound`], already-cancelled ids with
+    /// [`StreamError::AlreadyCancelled`], and completed ids with
+    /// [`StreamError::StreamAlreadyCompleted`]; no stream changes or tokens
+    /// move unless every id can be cancelled.
+    ///
+    /// Each cancelled stream freezes at its vested amount, refunds the unvested
+    /// remainder to its sender when positive, and emits one `Cancelled` event.
+    /// The batch accepts at most [`crate::MAX_BATCH_SIZE`] ids.
+    pub fn cancel_many(env: Env, ids: Vec<u64>) -> Result<Vec<i128>, StreamError> {
+        cancellation::cancel_many(&env, ids)
     }
 
     // =====================================================================
@@ -711,7 +413,7 @@ impl StreamContract {
 
     /// Returns the stream with the given id, or `StreamNotFound`.
     pub fn get_stream(env: Env, id: u64) -> Result<Stream, StreamError> {
-        storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)
+        views::get_stream(&env, id)
     }
 
     /// Preview the settlement for cancelling a stream at a chosen timestamp.
@@ -739,37 +441,21 @@ impl StreamContract {
     /// # let timestamp = 1_000_000u64;
     /// let settlement = client.cancel_preview(&stream_id, &timestamp);
     /// ```
-    pub fn cancel_preview(env: Env, id: u64, timestamp: u64) -> Result<vesting::Settlement, StreamError> {
-        let stream = storage::get_stream_readonly(&env, id).ok_or(StreamError::StreamNotFound)?;
-        if stream.cancelled {
-            return Err(StreamError::AlreadyCancelled);
-        }
-
-        if timestamp >= stream.end_time {
-            return Err(StreamError::StreamAlreadyCompleted);
-        }
-
-        let vested = stream.vested_amount(timestamp);
-        Ok(vesting::settlement(
-            stream.total_amount,
-            vested,
-            stream.withdrawn,
-        ))
+    pub fn cancel_preview(
+        env: Env,
+        id: u64,
+        timestamp: u64,
+    ) -> Result<vesting::Settlement, StreamError> {
+        cancellation::cancel_preview(&env, id, timestamp)
     }
 
     /// Fetch several streams in request order, returning `None` for unknown ids.
     ///
-    /// This view accepts at most [`MAX_BATCH_SIZE`] ids and returns
+    /// This view accepts at most [`crate::MAX_BATCH_SIZE`] ids and returns
     /// [`StreamError::BatchTooLarge`] when the limit is exceeded. It does not
     /// change storage or publish events.
     pub fn get_streams(env: Env, ids: Vec<u64>) -> Result<Vec<Option<Stream>>, StreamError> {
-        check_batch_size(&ids)?;
-
-        let mut streams = Vec::new(&env);
-        for id in ids {
-            streams.push_back(storage::get_stream_readonly(&env, id));
-        }
-        Ok(streams)
+        views::get_streams(&env, ids)
     }
 
     /// Whether a stream record exists, including cancelled or completed streams.
@@ -788,37 +474,21 @@ impl StreamContract {
     /// let exists = client.stream_exists(&stream_id);
     /// ```
     pub fn stream_exists(env: Env, id: u64) -> bool {
-        storage::has_stream(&env, id)
+        views::stream_exists(&env, id)
     }
 
     /// Returns the vested balance not yet withdrawn, or `StreamNotFound`.
     pub fn withdrawable(env: Env, id: u64) -> Result<i128, StreamError> {
-        let stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
-        let vested = stream.vested_amount(env.ledger().timestamp());
-        Ok(vesting::withdrawable_amount(vested, stream.withdrawn))
+        views::withdrawable(&env, id)
     }
 
     /// Returns withdrawable balances in request order, or `0` for unknown ids.
     ///
-    /// This read-only view accepts at most [`MAX_BATCH_SIZE`] ids and returns
+    /// This read-only view accepts at most [`crate::MAX_BATCH_SIZE`] ids and returns
     /// [`StreamError::BatchTooLarge`] when the limit is exceeded. It does not
     /// change storage or publish events.
     pub fn withdrawable_many(env: Env, ids: Vec<u64>) -> Result<Vec<i128>, StreamError> {
-        check_batch_size(&ids)?;
-
-        let now = env.ledger().timestamp();
-        let mut amounts = Vec::new(&env);
-        for id in ids {
-            let amount = match storage::get_stream_readonly(&env, id) {
-                Some(stream) => {
-                    let vested = stream.vested_amount(now);
-                    vesting::withdrawable_amount(vested, stream.withdrawn)
-                }
-                None => 0,
-            };
-            amounts.push_back(amount);
-        }
-        Ok(amounts)
+        views::withdrawable_many(&env, ids)
     }
 
     /// Returns the integer number of token base units vested per second.
@@ -828,31 +498,22 @@ impl StreamContract {
     /// this nominal rate; the vesting schedule still releases the full total
     /// by `end_time`. Cancelled streams return `0`.
     pub fn rate_per_second(env: Env, id: u64) -> Result<i128, StreamError> {
-        let stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
-        if stream.cancelled {
-            return Ok(0);
-        }
-        let duration = i128::from(stream.end_time - stream.start_time);
-        Ok(stream.total_amount / duration)
+        views::rate_per_second(&env, id)
     }
 
     /// Returns the total amount vested at the current ledger time, including withdrawals.
     pub fn vested(env: Env, id: u64) -> Result<i128, StreamError> {
-        let stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
-        Ok(stream.vested_amount(env.ledger().timestamp()))
+        views::vested(&env, id)
     }
 
     /// Returns the total amount vested at `timestamp`, including withdrawals.
     pub fn vested_at(env: Env, id: u64, timestamp: u64) -> Result<i128, StreamError> {
-        let stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
-        Ok(stream.vested_amount(timestamp))
+        views::vested_at(&env, id, timestamp)
     }
 
     /// Returns the amount not yet vested, or `StreamNotFound`.
     pub fn locked(env: Env, id: u64) -> Result<i128, StreamError> {
-        let stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
-        let vested = stream.vested_amount(env.ledger().timestamp());
-        Ok((stream.total_amount - vested).max(0))
+        views::locked(&env, id)
     }
 
     /// Returns seconds until the stream ends, or `StreamNotFound`.
@@ -860,11 +521,7 @@ impl StreamContract {
     /// The current time is read from the ledger. Completed and cancelled
     /// streams return `0`.
     pub fn remaining_time(env: Env, id: u64) -> Result<u64, StreamError> {
-        let stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
-        if stream.cancelled {
-            return Ok(0);
-        }
-        Ok(stream.end_time.saturating_sub(env.ledger().timestamp()))
+        views::remaining_time(&env, id)
     }
 
     /// Vesting progress in basis points, from 0 (nothing vested) to
@@ -895,93 +552,21 @@ impl StreamContract {
     /// let bps = client.progress(&stream_id); // e.g. 5000 for 50%
     /// ```
     pub fn progress(env: Env, id: u64) -> Result<u32, StreamError> {
-        let stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
-        if stream.total_amount == 0 {
-            return Ok(BPS_SCALE);
-        }
-        let vested = stream.vested_amount(env.ledger().timestamp());
-        let scale = i128::from(BPS_SCALE);
-        let progress = vested * scale / stream.total_amount;
-        // The clamp keeps the value in 0..=BPS_SCALE, which always fits in u32.
-        Ok(u32::try_from(progress.clamp(0, scale)).expect("clamped progress fits in u32"))
+        views::progress(&env, id)
     }
 
     /// Returns the lifecycle status derived from the stream and current ledger time.
     pub fn status(env: Env, id: u64) -> Result<StreamStatus, StreamError> {
-        let stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
-        Ok(status::stream_status(&stream, env.ledger().timestamp()))
+        views::status(&env, id)
     }
 
     /// Returns the number of streams created so far.
     pub fn stream_count(env: Env) -> u64 {
-        storage::stream_count(&env)
+        views::stream_count(&env)
     }
 
     /// Returns the maximum amount accepted by `create_stream`.
     pub fn max_amount(_env: Env) -> i128 {
-        MAX_AMOUNT
+        views::max_amount()
     }
-}
-
-/// Shared body of [`StreamContract::withdraw`],
-/// [`StreamContract::withdraw_amount`] and [`StreamContract::withdraw_to`].
-/// `select` receives the withdrawable balance and returns the amount to send,
-/// or the error to reject with. The payout goes to `destination`, or to the
-/// stream's recipient when it is `None`.
-fn withdraw_with(
-    env: &Env,
-    id: u64,
-    destination: Option<&Address>,
-    select: impl FnOnce(i128) -> Result<i128, StreamError>,
-) -> Result<i128, StreamError> {
-    let mut stream = storage::get_stream(env, id).ok_or(StreamError::StreamNotFound)?;
-    stream.recipient.require_auth();
-
-    let vested = stream.vested_amount(env.ledger().timestamp());
-    let amount = select(vesting::withdrawable_amount(vested, stream.withdrawn))?;
-
-    stream.withdrawn += amount;
-    storage::set_stream(env, id, &stream);
-
-    let destination = destination.unwrap_or(&stream.recipient);
-    transfer(
-        env,
-        &stream.token,
-        &env.current_contract_address(),
-        destination,
-        amount,
-    );
-
-    events::publish_withdrawn(env, &stream.recipient, id, amount, destination);
-
-    Ok(amount)
-}
-
-/// Reject a batch of stream ids larger than [`MAX_BATCH_SIZE`].
-fn check_batch_size(ids: &Vec<u64>) -> Result<(), StreamError> {
-    if ids.len() > MAX_BATCH_SIZE {
-        return Err(StreamError::BatchTooLarge);
-    }
-    Ok(())
-}
-
-/// Require authorization from `recipient` if not yet present in
-/// `authorized_recipients`, recording it so repeated occurrences in the same
-/// batch authorize only once.
-pub(crate) fn authorize_recipient_once(
-    authorized_recipients: &mut Vec<Address>,
-    recipient: &Address,
-) {
-    for seen in authorized_recipients.iter() {
-        if seen == *recipient {
-            return;
-        }
-    }
-    recipient.require_auth();
-    authorized_recipients.push_back(recipient.clone());
-}
-
-/// Move `amount` of `token` from `from` to `to`.
-fn transfer(env: &Env, token: &Address, from: &Address, to: &Address, amount: i128) {
-    TokenClient::new(env, token).transfer(from, to, &amount);
 }

@@ -281,6 +281,7 @@ fn interface_snapshot_lists_every_public_entry_point() {
         ("withdraw_many", &["env", "ids"]),
         ("withdraw_amount", &["env", "id", "amount"]),
         ("cancel", &["env", "id"]),
+        ("cancel_many", &["env", "ids"]),
         ("get_stream", &["env", "id"]),
         ("withdrawable", &["env", "id"]),
         ("withdrawable_many", &["env", "ids"]),
@@ -345,6 +346,7 @@ fn readme_resource_table_lists_required_entry_points() {
         "withdraw",
         "withdraw_many (20 ids)",
         "cancel",
+        "cancel_many (20 ids)",
         "get_streams (1 id)",
         "get_streams (20 ids)",
     ];

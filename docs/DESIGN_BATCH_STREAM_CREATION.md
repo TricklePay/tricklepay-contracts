@@ -12,7 +12,7 @@ call shape and single-stream behavior.
 ## Signature
 
 Use one shared sender and token, with each entry carrying its own recipient,
-amount, and schedule:
+amount, schedule, and optional opaque reference:
 
 ```rust
 #[contracttype]
@@ -22,6 +22,7 @@ pub struct StreamInput {
     pub start_time: u64,
     pub end_time: u64,
     pub cliff_time: u64,
+    pub reference: Bytes,
 }
 
 pub fn create_streams(
@@ -48,8 +49,10 @@ Perform checks in this order, before any token transfer or storage write:
    contract's address, and the token cannot be the sender.
 4. In input order, validate each entry's participant addresses (recipient
    differs from sender and neither address is this contract or the token),
-   positive amount and `MAX_AMOUNT` ceiling, then time range, cliff range,
-   and future end time, using the same rules as `create_stream`.
+   reference length (`MAX_REFERENCE_LENGTH`), positive amount and `MAX_AMOUNT`
+   ceiling, then time range, cliff range, and future end time, using the same
+   rules as `create_stream`. An entry whose reference is too long rejects the
+   whole batch with `ReferenceTooLong`.
 5. Sum amounts with checked arithmetic. Reject overflow or a combined amount
    above `MAX_AMOUNT`, which also keeps the single token transfer within the
    supported amount ceiling.
