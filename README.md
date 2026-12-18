@@ -122,7 +122,7 @@ A stream is defined by a total amount and a window of time:
 
 ### Lifecycle sequence diagrams
 
-The following sequence diagrams illustrate the participant interactions, token transfers, state changes, and event emissions for the three primary stream lifecycle operations.
+The following sequence diagrams illustrate the participant interactions, token transfers, state changes, and event emissions for stream creation, lifecycle, and recipient-transfer operations.
 
 #### Create stream (`create_stream`)
 
@@ -145,6 +145,62 @@ sequenceDiagram
     StreamContract-->>Sender: emit Created(sender, recipient, id, token, total_amount, ...)
     StreamContract-->>Sender: return stream id (u64)
     deactivate StreamContract
+```
+
+#### Batch stream creation (`create_streams`)
+
+`create_streams` validates every entry before touching state, makes one token transfer for the summed amount, then stores each stream and emits one `Created` event per entry in input order. Any invalid entry rejects the entire batch without moving tokens, writing storage, or emitting events.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Sender
+    participant StreamContract as Stream Contract
+    participant TokenContract as Token Contract
+
+    Sender->>StreamContract: create_streams(sender, token, entries)
+    activate StreamContract
+    StreamContract->>StreamContract: require sender auth
+    StreamContract->>StreamContract: reject empty batch, then batches over 20 entries
+    StreamContract->>StreamContract: reject invalid sender or token participants
+    loop each entry in input order
+        StreamContract->>StreamContract: reject invalid recipient; then validate amount, schedule, cliff, and future end
+    end
+    StreamContract->>StreamContract: sum amounts with checked overflow and enforce MAX_AMOUNT
+    StreamContract->>StreamContract: reserve ids and enforce stream count capacity
+    StreamContract->>TokenContract: transfer(from: sender, to: stream_contract, amount: combined_total)
+    activate TokenContract
+    TokenContract-->>StreamContract: ok
+    deactivate TokenContract
+    loop each entry in input order
+        StreamContract->>StreamContract: persist Stream (empty reference)
+        StreamContract-->>Sender: emit Created(sender, recipient, id, token, total_amount, ...)
+    end
+    StreamContract->>StreamContract: update stream_count and extend instance TTL
+    StreamContract-->>Sender: return ids in input order (Vec<u64>)
+    deactivate StreamContract
+```
+
+#### Transfer recipient (`transfer_recipient`)
+
+`transfer_recipient(id, new_recipient)` changes who may withdraw the stream's vested balance. The current recipient must authorize the call. The vesting schedule, withdrawn amount, cancellation rights, and sender refund destination are unchanged, and no tokens move.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Recipient as Current Recipient
+    participant StreamContract as Stream Contract
+
+    Recipient->>StreamContract: transfer_recipient(id, new_recipient)
+    activate StreamContract
+    StreamContract->>StreamContract: load Stream (StreamNotFound before authorization)
+    StreamContract->>StreamContract: require current recipient auth
+    StreamContract->>StreamContract: reject new_recipient == contract or current recipient (InvalidParticipant)
+    StreamContract->>StreamContract: update stream.recipient in storage
+    StreamContract-->>Recipient: emit RecipientTransferred(old_recipient, new_recipient, stream_id)
+    StreamContract-->>Recipient: return Ok(())
+    deactivate StreamContract
+    Note over StreamContract: No tokens move; schedule, balances, and sender rights are unchanged
 ```
 
 #### Stream withdrawal (`withdraw` / `withdraw_amount`)
@@ -673,7 +729,7 @@ reassigned.
 | 10   | `AmountTooLarge`          | `total_amount` exceeds `MAX_AMOUNT` (i64::MAX) at stream creation. The cap guarantees vesting arithmetic never overflows.                                                                                         |
 | 11   | `StreamWindowInPast`      | `end_time` is not in the future at stream creation — the window would be entirely in the past, making the stream 100 % vested immediately (use a direct token transfer instead).                                  |
 | 12   | `StreamCountExhausted`    | The stream id counter has reached `u64::MAX` and cannot increment further without wrapping (which would overwrite existing streams). No further streams can be created on this contract instance.                 |
-| 13   | `InvalidParticipant`      | At stream creation, `sender` and `recipient` are the same address, or any of `sender`, `recipient`, or `token` is the stream contract's own address, or the `token` address appears as `sender` or `recipient`. |
+| 13   | `InvalidParticipant`      | For `create_stream` and `create_stream_with_reference`, any of `sender`, `recipient`, or `token` is the stream contract's own address. For `create_streams`, `sender` or `token` is the stream contract's own address, `token` is `sender`, or any entry's `recipient` is the stream contract's own address, the `token`, or the `sender`. Unlike the single-stream entry points, `create_streams` rejects `recipient == sender`; self-streams remain allowed through `create_stream` and `create_stream_with_reference`. |
 | 14   | `BatchTooLarge`          | `get_streams` is called with more than `MAX_BATCH_SIZE` stream ids in a single request, or `create_streams` is called with more than 20 entries.                                                                     |
 | 15   | `EmptyBatch`             | `create_streams` is called with no entries.                                                                                                                                                                        |
 | 16   | `ReferenceTooLong`        | `create_stream_with_reference` receives more than `MAX_REFERENCE_LENGTH` (64) bytes. No state or tokens change.                                                                                                     |
@@ -727,8 +783,8 @@ All common contributor tasks are wrapped in the `Makefile`. Run `make` (or
 `make help`) from the repository root to list them:
 
 ```
-  check      Run fmt-check, lint, and test — the same sequence CI runs.
-             Use this before opening a pull request.
+  check      Run the full verification pipeline (manifest, fmt, lint, tests,
+             audit, and interface diff). Use before opening a pull request.
   build      Native debug build (cargo build).
   wasm       Optimised WASM artifact for deployment.
   test       Run the full test suite (cargo test).
@@ -737,7 +793,11 @@ All common contributor tasks are wrapped in the `Makefile`. Run `make` (or
   lint       Lint every target and treat warnings as errors (cargo clippy -D warnings).
   lint-scripts  Check shell syntax and lint scripts with ShellCheck.
   size-budget  Fail when the compiled WASM exceeds wasm-size-budget.txt.
-  audit      Audit dependencies for known vulnerabilities (cargo audit --deny warnings).
+  coverage   Generate test coverage reports using cargo-llvm-cov.
+  coverage-html  Generate HTML test coverage report and open in browser.
+  mutants    Run mutation testing on pure modules (vesting.rs and status.rs).
+  deny       Check licenses, bans, and sources with cargo-deny.
+  audit      Audit dependencies for known vulnerabilities.
   clean      Remove build artifacts (cargo clean).
   deploy     Build, install, and deploy to testnet. Pass an identity: make deploy ID=alice
 ```
@@ -745,17 +805,22 @@ All common contributor tasks are wrapped in the `Makefile`. Run `make` (or
 Quick reference for the most common tasks:
 
 ```bash
-make check          # formatting + lints + tests (mirrors CI)
+make check          # full verification pipeline before a pull request
 make test           # run the test suite only
 make fmt            # auto-format all Rust source files
 make wasm           # produce the release WASM ready for deployment
 make lint-scripts   # check scripts/*.sh with bash -n and ShellCheck
 make size-budget    # check the WASM against wasm-size-budget.txt
-make audit          # check for vulnerable or unmaintained dependencies
+make coverage       # generate test coverage report (needs cargo-llvm-cov)
+make coverage-html  # open HTML coverage report (needs cargo-llvm-cov)
+make mutants        # run mutation testing (needs cargo-mutants)
+make deny           # check licenses, bans, and sources (needs cargo-deny)
+make audit          # check for vulnerable or unmaintained dependencies (needs cargo-audit)
 make deploy ID=alice  # deploy to testnet using a Stellar CLI identity
 ```
 
 For the comprehensive table of all available `Makefile` targets, their purposes, and when to run each, see [CONTRIBUTING.md § Makefile Targets](CONTRIBUTING.md#makefile-targets).
+For installation requirements for optional tooling and which targets CI runs, see [CONTRIBUTING.md § Optional tooling targets](CONTRIBUTING.md#optional-tooling-targets).
 
 > **Dependency audit:** `make audit` runs `cargo audit --deny warnings`.
 > Some transitive Soroban test-host dependencies are allowlisted in
@@ -1557,8 +1622,8 @@ async function invokeContract(signerKeypair, method, args = []) {
 ### Mutating entry points
 
 All mutating calls require appropriate authorization:
-- `create_stream` and `cancel` require authorization from `sender`.
-- `withdraw` and `withdraw_amount` require authorization from `recipient`.
+- `create_stream`, `create_stream_with_reference`, `create_streams`, `topup_stream`, and `cancel` require authorization from `sender`.
+- `withdraw`, `withdraw_amount`, `withdraw_to`, and `withdraw_many` require authorization from the relevant recipient or recipients.
 
 #### 1. `create_stream`
 Opens a new token stream and pulls `total_amount` into the contract.
@@ -1585,7 +1650,63 @@ const streamId = await invokeContract(senderKeypair, 'create_stream', [
 console.log('Opened stream ID:', streamId); // returns BigInt (u64)
 ```
 
-#### 2. `withdraw`
+#### 2. `create_stream_with_reference`
+Opens a new token stream with an optional opaque `reference`. The reference is stored on the `Stream` record and included in the `Created` event; `create_stream` remains unchanged and stores an empty reference.
+
+The reference is `Bytes` and may hold any value up to 64 bytes (`MAX_REFERENCE_LENGTH`). Longer references fail with `ReferenceTooLong` (error 16) before any token transfer or storage write.
+
+```javascript
+// Argument types:
+// sender: Address
+// recipient: Address
+// token: Address
+// total_amount: i128 (BigInt, base units)
+// start_time: u64 (BigInt, Unix seconds)
+// end_time: u64 (BigInt, Unix seconds)
+// cliff_time: u64 (BigInt, Unix seconds, cliff_time == start_time for no-cliff)
+// reference: Bytes (Uint8Array or Buffer, at most 64 bytes)
+
+const referenceText = 'INV-2026-0042';
+const referenceBytes = new TextEncoder().encode(referenceText);
+if (referenceBytes.length > 64) {
+  throw new Error('reference exceeds the 64 byte contract limit');
+}
+
+const referencedStreamId = await invokeContract(senderKeypair, 'create_stream_with_reference', [
+  nativeToScVal(senderKeypair.publicKey(), { type: 'address' }),
+  nativeToScVal('G_RECIPIENT_ADDRESS...', { type: 'address' }),
+  nativeToScVal('C_TOKEN_CONTRACT_ADDRESS...', { type: 'address' }),
+  nativeToScVal(1_000_000_000n, { type: 'i128' }), // 1,000 tokens (7 decimals)
+  nativeToScVal(1735689600n, { type: 'u64' }),     // 2025-01-01 00:00:00 UTC
+  nativeToScVal(1767225600n, { type: 'u64' }),     // 2026-01-01 00:00:00 UTC
+  nativeToScVal(1735689600n, { type: 'u64' }),     // No cliff (cliff_time == start_time)
+  nativeToScVal(referenceBytes, { type: 'bytes' }),
+]);
+
+// Read the stored reference back from the Stream record.
+const referencedStream = await callView(callerKeypair, 'get_stream', [
+  nativeToScVal(referencedStreamId, { type: 'u64' }),
+]);
+
+// scValToNative returns Bytes as a Uint8Array (or Buffer in Node).
+// The same raw bytes are also returned in the Created event's `reference` field.
+function decodeReference(reference) {
+  const bytes = Uint8Array.from(reference);
+  return {
+    // Decode text references as UTF-8.
+    utf8: new TextDecoder('utf-8', { fatal: false }).decode(bytes),
+    // Decode a hash or other binary reference as a hexadecimal string.
+    hashHex: Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+  };
+}
+
+console.log(decodeReference(referencedStream.reference));
+// { utf8: 'INV-2026-0042', hashHex: '494e562d323032362d30303432' }
+```
+
+For a binary hash reference instead of text, pass the raw digest bytes directly, for example `nativeToScVal(hashBytes, { type: 'bytes' })`; `decodeReference(...).hashHex` then renders the hash. The `fetchCreatedEvents` decoder below returns the same `reference` bytes from the `Created` event, so the same helper works for both `get_stream` and event decoding.
+
+#### 3. `withdraw`
 Transfers the recipient's full accrued withdrawable balance to `recipient`.
 
 ```javascript
@@ -1598,7 +1719,7 @@ const withdrawnAmount = await invokeContract(recipientKeypair, 'withdraw', [
 console.log('Withdrawn amount:', withdrawnAmount); // returns BigInt (i128)
 ```
 
-#### 3. `withdraw_amount`
+#### 4. `withdraw_amount`
 Transfers a partial amount up to the available withdrawable balance.
 
 ```javascript
@@ -1614,7 +1735,7 @@ const paidAmount = await invokeContract(recipientKeypair, 'withdraw_amount', [
 console.log('Transferred amount:', paidAmount); // returns BigInt (i128)
 ```
 
-#### 4. `cancel`
+#### 5. `cancel`
 Cancels the stream, freezes accrued vesting for recipient withdrawal, and refunds unvested remainder to sender.
 
 ```javascript
@@ -1650,6 +1771,7 @@ console.log('Stream record:', {
   cliff_time: stream.cliff_time,     // bigint
   cancelled: stream.cancelled,       // boolean
   created_at: stream.created_at,     // bigint
+  reference: stream.reference,       // Uint8Array (Bytes)
 });
 ```
 
@@ -1836,6 +1958,7 @@ async function fetchCreatedEvents(server, contractId, startLedger) {
       endTime: data.end_time,        // bigint (u64)
       cliffTime: data.cliff_time,    // bigint (u64)
       createdAt: data.created_at,    // bigint (u64)
+      reference: data.reference,     // Uint8Array (Bytes; decode as UTF-8 or hex)
     };
   });
 
