@@ -51,13 +51,29 @@ contract.
 
 ### Added
 
-- **ABI:** Added `MAX_REFERENCE_LENGTH = 64` and
-  `create_stream_with_reference(..., reference: Bytes) -> u64`, preserving the
-  existing `create_stream` signature and behavior. References are opaque bytes,
-  and UTF-8 is recommended but not enforced.
-- **ABI:** Added `reference: Bytes` to the `Stream` record and `Created` event.
-  Existing streams and streams created by `create_stream` use an empty byte
-  string. Added `ReferenceTooLong` error code `16` for references over 64 bytes.
+- **ABI:** Added `MAX_REFERENCE_LENGTH = 64`, the maximum byte length of a
+  stream reference.
+- **ABI:** Added `create_stream_with_reference(sender, recipient, token,
+  total_amount, start_time, end_time, cliff_time, reference: Bytes) -> u64`
+  entry point. It preserves the existing `create_stream` signature and behavior
+  while storing and publishing the supplied reference. References are opaque
+  bytes, and UTF-8 is recommended but not enforced.
+- **ABI:** Added `reference: Bytes` to the `Stream` record and the `Created`
+  event data payload, after `created_at`. Existing streams and streams created
+  by `create_stream` or `create_streams` use an empty byte string.
+- **ABI:** Added `StreamError::ReferenceTooLong`, error code `16`, returned when
+  `create_stream_with_reference` receives a reference larger than
+  `MAX_REFERENCE_LENGTH` (64) bytes.
+- **ABI:** Added `create_streams(sender, token, entries) -> Vec<u64>` entry
+  point. A batch contains between 1 and `MAX_BATCH_SIZE` (20) `StreamInput`
+  entries sharing one sender and token, moves the combined total in one token
+  transfer, returns ids in input order, and emits one `Created` event per
+  stream. Empty batches return `EmptyBatch` (code 15), and larger batches return
+  `BatchTooLarge` (code 14).
+- **ABI:** Added `StreamError::EmptyBatch`, error code `15`, returned when
+  `create_streams` is called with no entries. No state or tokens change.
+- **non-ABI:** Accepted `docs/DESIGN_BATCH_STREAM_CREATION.md`, recording the
+  `create_streams` validation, atomicity, metadata, and resource behavior.
 - **ABI:** Added `transfer_recipient(id, new_recipient) -> ()`, allowing the
   current recipient to assign withdrawal rights to another address.
 - **ABI:** Added `RecipientTransferred` event with indexed `old_recipient` and
@@ -66,9 +82,10 @@ contract.
   authorization, validation, escrow, cancellation, and indexer decisions.
 - **ABI:** Added `created_at: u64` to the `Stream` struct and the `Created` event
   payload, recording the ledger timestamp at which the stream was created.
-  **Migration note:** regenerate generated clients and update event decoders;
-  `created_at` is the last `Created` data field, so consumers that decode the
-  payload positionally must read it after `cliff_time`. Stream records written
+  `created_at` follows `cliff_time` in `Created` data, and `reference` follows
+  `created_at`. **Migration note:** regenerate generated clients and update
+  event decoders; consumers that decode the payload positionally must read
+  `created_at` after `cliff_time` and before `reference`. Stream records written
   by a pre-`created_at` contract do not contain the field and cannot be read as
   the new `Stream` type; backfill them from the creation ledger close time or
   migrate them before upgrading a deployment.
@@ -187,7 +204,8 @@ end_time, cliff_time) → u64` — opens a new stream, pulls the full
   ids, without modifying storage or publishing events. Added 2026-10-25.
 
 - **ABI:** `MAX_BATCH_SIZE: u32 = 20` — constant defining the maximum number of
-  stream ids that `get_streams` accepts in a single call. Added 2026-10-25.
+  stream ids that `get_streams` accepts or stream entries that `create_streams`
+  accepts in a single call. Added 2026-10-25.
 
 ### Changed
 
@@ -235,7 +253,8 @@ end_time, cliff_time) → u64` — opens a new stream, pulls the full
     this contract exposes no `transfer` entry point.
 
 - **ABI:** `StreamError::BatchTooLarge`, error code `14`. Returned by `get_streams`
-  when more than `MAX_BATCH_SIZE` (20) stream ids are requested in a single call.
+  when more than `MAX_BATCH_SIZE` (20) stream ids are requested in a single call,
+  or by `create_streams` when more than 20 entries are supplied.
 
 ### Changed
 
@@ -312,3 +331,5 @@ end_time, cliff_time) → u64` — opens a new stream, pulls the full
 | 12   | `StreamCountExhausted`   | Active  |
 | 13   | `InvalidParticipant`     | Active  |
 | 14   | `BatchTooLarge`          | Active  |
+| 15   | `EmptyBatch`             | Active  |
+| 16   | `ReferenceTooLong`       | Active  |

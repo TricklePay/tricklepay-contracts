@@ -16,8 +16,8 @@ is the contract that will run for the lifetime of that address.
 
 There is no owner, admin, or multisig that can halt withdrawals, block a
 sender's cancel, or prevent any other operation. Once a stream is created the
-only parties that can affect it are the original sender (cancel) and the
-original recipient (withdraw).
+only parties that can affect it are the stream's sender (cancel or top up) and
+its current recipient (withdraw or transfer the receiving rights).
 
 ### Why this matters
 
@@ -62,21 +62,26 @@ new contract instance; existing streams do not move automatically.
 
 ## Authorization model
 
-Every state-changing entry point is guarded by Soroban's `require_auth()`,
-checked against the stream's own stored `sender` or `recipient` address — never
-against a deployer, admin, or any other privileged account, because none
-exists. Read-only views perform no authorization check at all: they alter no
-state and move no tokens, so anyone can call them for any stream id.
+Every state-changing entry point is guarded by Soroban's `require_auth()`.
+Creation entry points check the `sender` named in the call; operations on an
+existing stream check the address currently stored on that stream (`sender` or
+`recipient`) — never a deployer, admin, or any other privileged account,
+because none exists. Read-only views perform no authorization check at all:
+they alter no state and move no tokens, so anyone can call them for any stream
+id.
 
 | Entry point       | Kind      | Who may call it                | Enforced by                                                                                  |
 | ------------------ | --------- | ------------------------------- | --------------------------------------------------------------------------------------------- |
 | `create_stream`    | Mutating  | The `sender` named in the call  | `sender.require_auth()` (`contract.rs`, `create_stream`)                                      |
+| `create_stream_with_reference` | Mutating  | The `sender` named in the call  | `sender.require_auth()` (`contract.rs`, `create_stream_with_reference`)                        |
+| `create_streams`   | Mutating  | The `sender` named in the call  | `sender.require_auth()` (`contract.rs`, `create_streams`)                                     |
 | `topup_stream`     | Mutating  | The stream's `sender`           | `stream.sender.require_auth()` (`contract.rs`, `topup_stream`)                                |
 | `withdraw`         | Mutating  | The stream's `recipient`        | `stream.recipient.require_auth()` (`contract.rs`, `withdraw_with`, shared by `withdraw` and `withdraw_amount`) |
 | `withdraw_amount`  | Mutating  | The stream's `recipient`        | `stream.recipient.require_auth()` (`contract.rs`, `withdraw_with`)                             |
 | `withdraw_to`      | Mutating  | The stream's `recipient` (not `destination`) | `stream.recipient.require_auth()` (`contract.rs`, `withdraw_to`)                  |
 | `withdraw_many`    | Mutating  | Each distinct `recipient` in `ids` | `stream.recipient.require_auth()` once per unique recipient (`contract.rs`, `withdraw_many`) |
 | `cancel`           | Mutating  | The stream's `sender`           | `stream.sender.require_auth()` (`contract.rs`, `cancel`)                                      |
+| `transfer_recipient` | Mutating | The stream's current `recipient` | `stream.recipient.require_auth()` (`contract.rs`, `transfer_recipient`)                    |
 | `get_stream`       | View      | Anyone — no authorization       | none                                                                                           |
 | `withdrawable`     | View      | Anyone — no authorization       | none                                                                                           |
 | `vested`           | View      | Anyone — no authorization       | none                                                                                           |
@@ -85,14 +90,19 @@ state and move no tokens, so anyone can call them for any stream id.
 | `status`           | View      | Anyone — no authorization       | none                                                                                           |
 | `stream_count`     | View      | Anyone — no authorization       | none                                                                                           |
 
-For `create_stream`, `sender` is whoever the caller names in the arguments —
-authorization proves that address signed the transaction, not that it matches
-any prior record, since no stream exists yet. For every other mutating entry
-point, authorization is checked against the address already stored on that
-specific stream record, so a `sender` or `recipient` from one stream has no
-authority over any other stream. No entry point accepts an admin override,
-and no account other than the two parties named at creation ever gains
-authority over a stream.
+For `create_stream`, `create_stream_with_reference`, and `create_streams`,
+`sender` is whoever the caller names in the arguments — authorization proves
+that address signed the transaction, not that it matches any prior record,
+since no stream exists yet. For every other mutating entry point,
+authorization is checked against the address already stored on that specific
+stream record, so a `sender` or `recipient` from one stream has no authority
+over any other stream. Cancellation authority remains with the stored
+`sender`, while withdrawal authority follows `stream.recipient`;
+`transfer_recipient` lets the current recipient replace that address, after
+which only the new recipient can withdraw and the old recipient loses all
+withdrawal rights. No entry point accepts an admin override, and no account
+other than the stored sender or current recipient holds authority over a
+stream.
 
 ## What a third party can observe
 
@@ -106,17 +116,21 @@ confidential from anyone who chooses to look.
 - **Every stream field, for every stream id.** `get_stream` requires no
   authorization (see "Authorization model" above) and returns the full
   `Stream` record — `sender`, `recipient`, `token`, `total_amount`,
-  `withdrawn`, `start_time`, `end_time`, `cliff_time`, and `cancelled` — to
-  any caller. `stream_count` reports how many ids exist, so a third party can
-  enumerate every stream ever created on a deployment by calling `get_stream`
-  for every id from `0` to `stream_count - 1`.
+  `withdrawn`, `start_time`, `end_time`, `cliff_time`, `cancelled`,
+  `created_at`, and `reference` — to any caller. `stream_count` reports how
+  many ids exist, so a third party can enumerate every stream ever created on
+  a deployment by calling `get_stream` for every id from `0` to
+  `stream_count - 1`.
 - **Every event, with full participant and amount detail.** `Created` carries
-  `sender`, `recipient`, `token`, `total_amount`, and the full schedule;
-  `Withdrawn` carries `recipient` and `amount`; `Cancelled` carries `sender`,
-  `recipient_amount`, and `sender_refund` (`contracts/stream/src/events.rs`).
-  These are published on-chain for every call. Anyone running a Soroban RPC or
-  Horizon query can reconstruct a stream's full history from them without
-  ever calling the contract directly.
+  `sender`, `recipient`, `token`, `total_amount`, the full schedule,
+  `created_at`, and `reference`; `Withdrawn` carries `recipient`, `amount`,
+  and `destination`; `Cancelled` carries `sender`, `recipient_amount`, and
+  `sender_refund`; `RecipientTransferred` carries `old_recipient`,
+  `new_recipient`, and `stream_id`; `ToppedUp` carries `sender`, `stream_id`,
+  `added_amount`, `new_total_amount`, and `new_end_time`
+  (`contracts/stream/src/events.rs`). These are published on-chain for every
+  call. Anyone running a Soroban RPC or Horizon query can reconstruct a
+  stream's full history from them without ever calling the contract directly.
 - **The underlying token movements themselves.** Each deposit, withdrawal,
   and refund is a real transfer on the streamed token's own contract (see
   the token interface note in [README.md](README.md)), visible to that
@@ -224,6 +238,63 @@ Beyond single-stream creation, withdrawal, and cancellation, the contract expose
   - **Unknown IDs or empty/zero-payout batches:** Any missing stream ID fails the whole call with `StreamError::StreamNotFound`, and a batch where every stream has `0` withdrawable balance fails with `StreamError::NothingToWithdraw` ([`withdraw_many_rejects_unknown_ids_atomically_and_requires_a_payout`](contracts/stream/src/tests/withdrawal.rs)).
   - **Cross-recipient unauthorized drain:** Every stream's `recipient` is checked against `authorized_recipients` and required to authorize if not already seen, so a caller cannot bundle another recipient's stream without their signature.
 
+## Batch creation and opaque references
+
+The contract exposes a batch creation entry point and a creation variant that
+attaches an opaque caller-supplied reference. Both pull tokens into escrow
+before writing stream records, under the same token trust assumptions as
+`create_stream`.
+
+### Batch stream creation (`create_streams`)
+
+`create_streams(sender: Address, token: Address, entries: Vec<StreamInput>) -> Result<Vec<u64>, StreamError>` opens between 1 and `MAX_BATCH_SIZE` (20) streams from one sender and token in a single atomic call. Each `StreamInput` carries its own recipient, amount, and schedule, and the returned ids correspond to the entries in input order.
+
+- **Assets at risk:** The combined `total_amount` across every entry, transferred in one SEP-41 token transfer from `sender` to the contract. Each entry must be positive and at or below `MAX_AMOUNT`, and the combined sum must fit in `i128` and also stay at or below `MAX_AMOUNT` (9,223,372,036,854,775,807 base units).
+- **Trust assumptions:**
+  - Only the named `sender` authorizes the call (`sender.require_auth()`); no recipient signature is required, and no third party can spend another account's balance.
+  - The token behaves as a conforming SEP-41 token: the single `transfer` moves exactly the combined amount and succeeds or fails atomically. Following the deposit policy described below, the contract does not verify the change in its token balance; a fee-on-transfer token leaves each stored `total_amount` larger than the escrow that actually backs it.
+  - Soroban commits the invocation atomically: if validation, token transfer, storage writes, or event publication fails, no partial batch is retained.
+- **Abuse cases and mitigations:**
+  - **Empty or oversized batch / resource exhaustion:** An empty batch returns `StreamError::EmptyBatch`, and more than 20 entries returns `StreamError::BatchTooLarge` before per-entry validation, storage access, or token movement. The cap bounds validation work, state writes, and events in one transaction ([`create_streams_rejects_an_empty_batch`](contracts/stream/src/tests/batch_creation.rs), [`create_streams_rejects_an_oversized_batch`](contracts/stream/src/tests/batch_creation.rs), [`create_streams_accepts_the_maximum_batch_size`](contracts/stream/src/tests/batch_creation.rs)).
+  - **One invalid entry / partial payroll:** All entries are validated in input order before any token transfer or storage write. The first failing check rejects the entire batch with its specific `StreamError`; no id is consumed, no stream is written, no token moves, and no event is published ([`create_streams_rejects_the_whole_batch_on_one_invalid_entry`](contracts/stream/src/tests/batch_creation.rs), [`create_streams_reports_the_first_failing_entry_in_input_order`](contracts/stream/src/tests/batch_creation.rs), [`rejected_create_streams_publish_no_events_or_state_changes`](contracts/stream/src/tests/batch_creation.rs)).
+  - **Combined amount overflow or ceiling bypass:** Per-entry limits cannot be combined to exceed the contract ceiling. Amounts are summed with `checked_add`, and a sum above `MAX_AMOUNT` is rejected with `StreamError::AmountTooLarge` before any tokens move ([`create_streams_rejects_a_combined_amount_above_max`](contracts/stream/src/tests/batch_creation.rs)).
+  - **Invalid participants:** `sender` and `token` cannot be the contract's own address, `token` cannot be the sender, and no entry recipient may equal the sender, the token, or the contract ([`create_streams_rejects_invalid_shared_participants`](contracts/stream/src/tests/batch_creation.rs), [`create_streams_rejects_invalid_entry_participants`](contracts/stream/src/tests/batch_creation.rs)).
+  - **ID counter exhaustion or wrap:** Capacity for every entry is checked with a checked `u64` addition before the transfer. An exhausted counter returns `StreamError::StreamCountExhausted` instead of wrapping or reusing ids ([`create_streams_rejects_an_exhausted_counter`](contracts/stream/src/tests/batch_creation.rs), [`create_streams_accepts_the_final_ids_then_refuses_the_next`](contracts/stream/src/tests/batch_creation.rs)).
+  - **Duplicate recipients / shared-state confusion:** Duplicate recipients are allowed, but each entry becomes an independent stream with its own id and balance, so withdrawing from or cancelling one does not affect another ([`create_streams_allows_duplicate_recipients_without_shared_state`](contracts/stream/src/tests/batch_creation.rs)).
+  - **Fee-on-transfer token:** The single combined transfer can deposit less than the batch total while every stream records its requested amount, creating an escrow shortfall that surfaces on later withdrawals ([`create_streams_with_fee_on_transfer_token_underfunds_batch_escrow`](contracts/stream/src/tests/batch_creation.rs)).
+
+Creation order is observable: after the single combined token transfer, the contract stores and emits one `Created` event per entry in input order, with ascending ids and the same `created_at` ledger timestamp. There is no separate batch event, and `create_streams` does not accept per-entry references.
+
+### Opaque stream references (`create_stream_with_reference`)
+
+`create_stream_with_reference(..., reference: Bytes) -> Result<u64, StreamError>` opens one stream with the same participant, amount, schedule, and deposit rules as `create_stream`, plus a caller-supplied `reference` of at most `MAX_REFERENCE_LENGTH` (64) bytes stored verbatim in persistent stream state and the `Created` event. `create_stream` remains available and stores an empty reference.
+
+- **Assets at risk:** The stream's `total_amount` deposit, plus the stored reference bytes and the copy included in the `Created` event. References cannot move tokens, but they add public persistent and event data and are preserved for the life of the stream.
+- **Trust assumptions:**
+  - Only `sender` authorizes creation (`sender.require_auth()`).
+  - The token is a conforming SEP-41 token that transfers exactly `total_amount`.
+  - The reference is untrusted caller-supplied data. The contract does not parse, normalize, or validate it as text, so clients and indexers must treat the value as opaque bytes rather than assumed UTF-8.
+- **Abuse cases and mitigations:**
+  - **Oversized reference / storage bloat:** More than 64 bytes returns `StreamError::ReferenceTooLong` immediately after authorization and before participant checks, token transfer, or storage writes, leaving no state or balance change ([`reference_length_is_bounded_without_changing_storage_or_tokens_on_rejection`](contracts/stream/src/tests/creation.rs)). Values of exactly 64 bytes are accepted ([`reference_max_length_and_non_utf8_bytes_round_trip`](contracts/stream/src/tests/creation.rs)).
+  - **Arbitrary or non-UTF-8 bytes:** The contract stores and emits the bytes verbatim without interpreting them, so crafted binary content cannot alter contract behavior; display and integration layers must decode defensively ([`reference_max_length_and_non_utf8_bytes_round_trip`](contracts/stream/src/tests/creation.rs)).
+  - **Empty or absent references:** `create_stream` always records an empty reference, while `create_stream_with_reference` preserves the supplied bytes through top-ups, recipient transfers, cancellation, and batch reads ([`existing_create_stream_uses_an_empty_reference`](contracts/stream/src/tests/creation.rs), [`reference_survives_topup_transfer_cancel_and_batch_read`](contracts/stream/src/tests/topup.rs)).
+
+## Recipient transfer (`transfer_recipient`)
+
+`transfer_recipient(id: u64, new_recipient: Address) -> Result<(), StreamError>` replaces the stream's current recipient with `new_recipient`. The new recipient immediately gains the right to withdraw all vested-but-unwithdrawn and future vested tokens; the old recipient loses that right at once. No tokens move, and the vesting schedule, `total_amount`, `withdrawn`, `sender`, and `cancelled` state are unchanged.
+
+- **Assets at risk:** The stream's entire vested-but-unwithdrawn balance and all future entitlements under the schedule, because control of those withdrawals transfers to `new_recipient`. The sender's refund rights are not part of the transfer.
+- **Trust assumptions:**
+  - Only the current `stream.recipient` authorizes the call (`stream.recipient.require_auth()`). The sender and `new_recipient` do not approve it.
+  - The new recipient is assumed to control the destination address and to act in its own interest; the contract cannot verify accessibility or honesty.
+  - The transfer is immediate and unilateral. The sender is not notified on-chain and cannot veto it, and the old recipient can regain rights only if `new_recipient` later transfers the stream back.
+- **Abuse cases and mitigations:**
+  - **Compromised recipient key:** Whoever controls the current recipient key can transfer the stream to an attacker-controlled address and then withdraw every vested, unwithdrawn token, including amounts vested before the compromise, and capture future vesting. The contract cannot distinguish a compromised-key transfer from a legitimate one: there is no timelock, challenge period, multi-step approval, or sender veto. Protection depends on recipient key custody and monitoring `RecipientTransferred` events; the sender can still cancel before `end_time`, and the sender's refund rights and refund destination remain unchanged ([`transfer_moves_withdrawal_rights_to_the_new_recipient`](contracts/stream/src/tests/recipient_transfer.rs), [`recipient_can_be_transferred_repeatedly_and_back`](contracts/stream/src/tests/recipient_transfer.rs)).
+  - **Unauthorized transfer by the sender or a third party:** Authorization is checked against the current recipient, not the sender or `new_recipient`. A rejected call leaves the stream unchanged and emits no event ([`sender_cannot_transfer_recipient_rights`](contracts/stream/src/tests/recipient_transfer.rs), [`unauthorized_transfer_leaves_stream_unchanged_and_emits_no_event`](contracts/stream/src/tests/recipient_transfer.rs)).
+  - **Transfer to the contract or to the current recipient:** Both are rejected with `StreamError::InvalidParticipant` to prevent an unclaimable recipient or a misleading no-op; transferring to the sender is allowed ([`invalid_new_recipients_are_rejected`](contracts/stream/src/tests/recipient_transfer.rs), [`transferring_to_the_sender_is_allowed`](contracts/stream/src/tests/recipient_transfer.rs)).
+  - **Partial withdrawals, cancellation, and completed streams:** A transfer preserves `withdrawn` and every other field except `recipient`, moves no tokens, and continues to work on cancelled or fully withdrawn streams. The new recipient can claim only what remains vested and unwithdrawn; the sender's ability to cancel and receive the unvested refund does not change ([`withdrawn_amount_is_preserved_across_transfer`](contracts/stream/src/tests/recipient_transfer.rs), [`transfer_does_not_move_tokens_or_change_the_schedule`](contracts/stream/src/tests/recipient_transfer.rs), [`cancelled_stream_can_be_transferred_and_new_recipient_can_withdraw`](contracts/stream/src/tests/recipient_transfer.rs), [`fully_withdrawn_stream_can_be_transferred`](contracts/stream/src/tests/recipient_transfer.rs)).
+  - **Missing stream and event integrity:** A missing id returns `StreamError::StreamNotFound` before authorization. A successful transfer emits exactly one `RecipientTransferred` event and no token event, while a rejected transfer emits nothing ([`transferring_a_missing_stream_returns_stream_not_found`](contracts/stream/src/tests/recipient_transfer.rs), [`transfer_emits_recipient_transferred_event_only`](contracts/stream/src/tests/recipient_transfer.rs), [`rejected_transfer_emits_no_event`](contracts/stream/src/tests/recipient_transfer.rs)).
+
 ## Invariants
 
 These properties must hold after every successful call. A reviewer checking a
@@ -248,11 +319,14 @@ still holds rather than re-reading the whole contract from scratch.
   the same, already-frozen total. The leading `if stream.cancelled { return
   Err(StreamError::AlreadyCancelled) }` check makes a second `cancel` a no-op
   error rather than a second refund.
-- **Only the sender may cancel; only the recipient may withdraw.** Enforced by
-  `stream.sender.require_auth()` in `cancel` and
+- **Only the sender may cancel or top up; only the current recipient may
+  withdraw or transfer recipient rights.** Enforced by
+  `stream.sender.require_auth()` in `cancel` and `topup_stream`, and by
   `stream.recipient.require_auth()` in `withdraw_with` (the shared body of
-  `withdraw` and `withdraw_amount`). No other entry point authorizes against
-  a stream's stored `sender`/`recipient`.
+  `withdraw`, `withdraw_amount`, and `withdraw_to`), once per distinct
+  recipient in `withdraw_many`, and in `transfer_recipient`. A recipient
+  transfer changes who holds withdrawal authority but does not alter the
+  stored sender's cancellation or refund rights.
 - **A stream id is issued at most once and never reused.** `create_stream`
   reads `storage::stream_count`, uses that value as the new id, and advances
   the counter with a checked increment that returns
@@ -485,8 +559,10 @@ The following risks exist but are outside the scope of this contract:
   contract correctness.
 - **Stellar network-level events.** Ledger upgrades, validator behaviour, and
   protocol changes are outside this contract's control.
-- **Key compromise.** If a sender's or recipient's private key is compromised,
-  the attacker can cancel or drain the stream as that party.
+- **Key compromise.** If a sender's private key is compromised, the attacker
+  can cancel or top up the stream as that sender. If the current recipient's
+  private key is compromised, the attacker can transfer recipient rights and
+  drain the stream as that recipient.
 - **Front-running.** Because Stellar transactions are publicly visible before
   inclusion, a recipient could theoretically race a cancel transaction, though
   the window is narrow and the vesting math caps what can be withdrawn.
