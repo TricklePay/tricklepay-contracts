@@ -525,7 +525,9 @@ fn transfer_recipient_resource_budget_stays_within_ceiling() {
 
     let res = t.env.cost_estimate().resources();
     let total_reads = res.disk_read_entries + res.memory_read_entries;
-    assert!(t.env.cost_estimate().budget().cpu_instruction_cost() <= TRANSFER_RECIPIENT_CPU_CEILING);
+    assert!(
+        t.env.cost_estimate().budget().cpu_instruction_cost() <= TRANSFER_RECIPIENT_CPU_CEILING
+    );
     assert!(t.env.cost_estimate().budget().memory_bytes_cost() <= TRANSFER_RECIPIENT_MEM_CEILING);
     assert!(total_reads <= TRANSFER_RECIPIENT_READ_ENTRIES_CEILING);
     assert!(res.write_entries <= TRANSFER_RECIPIENT_WRITE_ENTRIES_CEILING);
@@ -671,7 +673,7 @@ fn cancel_preview_resource_budget_stays_within_ceiling() {
     t.set_time(600);
     t.env.cost_estimate().budget().reset_unlimited();
 
-    let settlement = t.contract.cancel_preview(&id);
+    let settlement = t.contract.cancel_preview(&id, &600);
     assert_eq!(settlement.recipient_remaining, 500);
     assert_eq!(settlement.refund, 500);
 

@@ -1,6 +1,9 @@
 #![cfg(test)]
 
-use soroban_sdk::{testutils::Ledger as _, Bytes};
+use soroban_sdk::{
+    testutils::{Address as _, Ledger as _},
+    Address, Bytes, Vec,
+};
 
 use crate::storage::{DataKey, BUMP_THRESHOLD, ENTRY_TTL};
 use crate::{StreamError, StreamInput};

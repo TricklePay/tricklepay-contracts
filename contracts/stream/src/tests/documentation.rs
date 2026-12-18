@@ -409,3 +409,27 @@ fn readme_resource_table_lists_required_entry_points() {
         );
     }
 }
+
+#[test]
+fn client_limits_match_the_published_abi() {
+    for (name, actual, pinned) in [
+        ("MAX_BATCH_SIZE", crate::MAX_BATCH_SIZE, 20),
+        ("MAX_REFERENCE_LENGTH", crate::MAX_REFERENCE_LENGTH, 64),
+    ] {
+        let guidance = "Update the README and CHANGELOG.md for any intentional ABI change";
+        assert_eq!(actual, pinned, "{name} changed. {guidance}");
+        let label = std::format!("`{name}`");
+        let documented = README.lines().find_map(|line| {
+            let mut cells = line.split('|').map(str::trim);
+            if cells.next() != Some("") || cells.next()? != label {
+                return None;
+            }
+            cells.next()?.parse::<u32>().ok()
+        });
+        assert_eq!(
+            documented,
+            Some(actual),
+            "README mismatch for {name}. {guidance}"
+        );
+    }
+}

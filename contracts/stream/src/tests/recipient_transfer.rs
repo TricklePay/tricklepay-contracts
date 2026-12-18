@@ -1,6 +1,6 @@
 #![cfg(test)]
 
-use soroban_sdk::testutils::{Address as _, MockAuthInvoke};
+use soroban_sdk::testutils::{Address as _, MockAuth, MockAuthInvoke};
 use soroban_sdk::{vec, Address, Event, IntoVal};
 
 use crate::events::RecipientTransferred;
@@ -331,4 +331,42 @@ fn rejected_transfer_emits_no_event() {
         .to_xdr(&t.env, &t.contract.address),
     );
     assert_eq!(t.contract.get_stream(&id), before);
+}
+
+#[test]
+fn cancel_after_transfer_refunds_sender_and_only_new_recipient_can_claim_remainder() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(START);
+    let id = t.open_default_stream(1_000);
+    let next = Address::generate(&t.env);
+
+    t.set_time(MIDPOINT);
+    assert_eq!(t.contract.withdraw_amount(&id, &125), 125);
+    t.contract.transfer_recipient(&id, &next);
+    let preview = t.contract.cancel_preview(&id, &MIDPOINT);
+    assert_eq!((preview.refund, preview.recipient_remaining), (500, 375));
+    assert_eq!(t.contract.cancel(&id), preview.refund);
+    assert_eq!(t.token.balance(&t.sender), preview.refund);
+
+    t.set_time(END);
+    assert_eq!(t.contract.withdrawable(&id), preview.recipient_remaining);
+    let withdraw = MockAuthInvoke {
+        contract: &t.contract.address,
+        fn_name: "withdraw",
+        args: vec![&t.env, id.into_val(&t.env)],
+        sub_invokes: &[],
+    };
+    t.env.mock_auths(&[MockAuth {
+        address: &t.recipient,
+        invoke: &withdraw,
+    }]);
+    assert!(t.contract.try_withdraw(&id).is_err());
+    t.env.mock_auths(&[MockAuth {
+        address: &next,
+        invoke: &withdraw,
+    }]);
+    assert_eq!(t.contract.withdraw(&id), preview.recipient_remaining);
+    assert_eq!(t.token.balance(&t.recipient), 125);
+    assert_eq!(t.token.balance(&next), preview.recipient_remaining);
+    assert_eq!(t.token.balance(&t.contract.address), 0);
 }
