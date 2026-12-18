@@ -20,6 +20,7 @@ Welcome to the **TricklePay Contracts** documentation directory. This index help
 | [`DESIGN_RECIPIENT_TRANSFER.md`](./DESIGN_RECIPIENT_TRANSFER.md) | Proposed stream recipient transfer mechanisms and security considerations. | Contributors, Integrators |
 | [`DESIGN_TOPUP.md`](./DESIGN_TOPUP.md) | Design proposal for stream balance top-up operations. | Contributors, Integrators |
 | [`DESIGN_WITHDRAW_TO.md`](./DESIGN_WITHDRAW_TO.md) | Design proposal for third-party withdrawal destination redirection. | Contributors, Integrators |
+| [`SPEC_TOOLING_IMPROVEMENTS.md`](./SPEC_TOOLING_IMPROVEMENTS.md) | Draft proposal for TypeScript bindings, deployment registry, example scripts, and Rust version management, with current implementation status. | Contributors, Maintainers |
 | [`INTEGRATOR_OPERATIONS.md`](./INTEGRATOR_OPERATIONS.md) | Operational instructions and integration patterns for third-party consumers. | Integrators, Client Developers |
 | [`TTL_RESTORE.md`](./TTL_RESTORE.md) | Recovery walkthrough for restoring archived stream and contract instance entries with the Stellar CLI. | Operators, Integrators, Release Managers |
 | [`DEPLOYMENT_RECORD_TEMPLATE.md`](./DEPLOYMENT_RECORD_TEMPLATE.md) | Standardized template for recording deployment metadata, WASM hashes, and contract IDs. | DevOps, Release Managers |

@@ -83,7 +83,7 @@ The table below lists every target defined in the `Makefile`, along with its pur
 | Target | Description / Purpose | When to run |
 | :--- | :--- | :--- |
 | `help` | Displays available targets and their inline documentation. | Run to discover available targets or verify target syntax. |
-| `all`, `check` | Runs the full verification pipeline: manifest check, formatting check, clippy lint, tests, security audit, and interface diff check. | Run locally before opening a pull request (mirrors CI checks). |
+| `all`, `check` | Runs the full verification pipeline: manifest check, formatting check, clippy lint, tests, security audit, and interface diff check. | Run locally before opening a pull request. |
 | `check-manifest` | Verifies that Cargo manifests parse correctly without resolving remote dependencies (`cargo metadata --no-deps --locked`). | Run when updating `Cargo.toml` or before submitting a PR. |
 | `fmt` | Automatically formats all Rust source files in place (`cargo fmt`). | Run during development to enforce consistent code styling. |
 | `fmt-check` | Checks that all Rust code conforms to formatting standards without modifying files (`cargo fmt --check`). | Run in CI and before opening a pull request. |
@@ -91,10 +91,11 @@ The table below lists every target defined in the `Makefile`, along with its pur
 | `install-hooks` | Installs the opt-in Git `pre-commit` hook from `scripts/hooks/`. | Run once if you want `fmt` and `clippy` checked automatically on staged Rust changes. |
 | `lint-scripts` | Validates shell syntax with `bash -n` and lints all scripts in `scripts/` using ShellCheck. | Run whenever modifying or creating scripts in `scripts/`. |
 | `test` | Executes the complete test suite including unit tests and proptest invariant suites (`cargo test`). | Run during development and before submitting any pull request. |
-| `coverage` | Generates source-based test coverage report with per-file metrics (`cargo llvm-cov`). | Run to inspect test coverage across contract modules. |
-| `coverage-html` | Generates and opens an HTML test coverage report in the browser (`cargo llvm-cov --open`). | Run for detailed line-by-line visual coverage inspection. |
-| `mutants` | Runs mutation testing on pure modules `vesting.rs` and `status.rs` using `cargo-mutants`. | Run to verify test suite thoroughness on pure arithmetic and state logic. |
-| `audit` | Audits dependencies for known security vulnerabilities using `.cargo/audit.toml` (`cargo audit --deny warnings`). | Run when updating dependencies or before releasing. |
+| `coverage` | Generate test coverage reports using `cargo-llvm-cov`. | Run to inspect test coverage across contract modules. |
+| `coverage-html` | Generate HTML test coverage report and open in browser. | Run for detailed line-by-line visual coverage inspection. |
+| `mutants` | Run mutation testing on pure modules (`vesting.rs` and `status.rs`). | Run to verify test suite thoroughness on pure arithmetic and state logic. |
+| `audit` | Audit dependencies for known vulnerabilities. | Run when updating dependencies or before releasing. |
+| `deny` | Check licenses, bans, and sources with `cargo-deny`. | Run when dependencies or `deny.toml` change. |
 | `machete` | Reports dependencies that no source file uses (`cargo machete`, also run in CI). | Run when adding or removing a dependency. |
 | `typos` | Checks spelling in code, comments and Markdown using `_typos.toml` (`typos`, also run in CI). | Run when editing documentation or doc comments. |
 | `check-markdown-links` | Scans relative Markdown links and heading anchors across documentation files for broken references. | Run when writing or editing documentation files. |
@@ -109,9 +110,21 @@ The table below lists every target defined in the `Makefile`, along with its pur
 | `deploy` | Builds and deploys the contract to testnet (`./scripts/deploy.sh $(IDENTITY)`). | Run when deploying a tested build to the Stellar testnet. |
 | `verify-deployment` | Compares a deployed on-chain contract's WASM hash against the local build (`./scripts/verify-deployment.sh $(CONTRACT_ID) $(NETWORK)`). | Run to verify deployment integrity on a network. |
 
-CI runs the same checks on every push and pull request. The audit command uses the
-allowlist in `.cargo/audit.toml`. CI also runs the Markdown link checker and its
-unit tests with the runner's Python:
+### Optional tooling targets
+
+The targets below call tools that are not installed by the default Rust toolchain. Their descriptions match the target descriptions printed by `make help`. Install the listed tool before running the target locally.
+
+| Target | Install requirement | Run by CI? |
+| :--- | :--- | :--- |
+| `coverage` | `cargo-llvm-cov` and the LLVM tools component (`cargo install cargo-llvm-cov --locked` and `rustup component add llvm-tools-preview`). | Yes. The `coverage` job in `.github/workflows/ci.yml` runs `cargo llvm-cov` on pull requests, pushes to `main`, and the weekly schedule, then uploads the LCOV and HTML reports. |
+| `coverage-html` | The same tools as `coverage`, plus a local desktop browser for `--open`. | Not as a Make target. The `coverage` job in `.github/workflows/ci.yml` already generates `target/llvm-cov/html` and uploads it. |
+| `mutants` | `cargo-mutants` (`cargo install cargo-mutants --locked`). | Scheduled and manual only. `.github/workflows/mutants.yml` runs it weekly and through `workflow_dispatch`, not on pull requests, and uploads `mutants.out/`. |
+| `deny` | `cargo-deny` (`cargo install cargo-deny --locked`). | Yes. The `deny` job in `.github/workflows/ci.yml` runs `cargo deny check` on pull requests, pushes to `main`, and the weekly schedule. |
+| `audit` | `cargo-audit` (`cargo install cargo-audit --locked`). | No. `.github/workflows/ci.yml` installs `cargo-audit` in the `clippy` job but does not run `cargo audit`; run `make audit` locally (it is also part of `make check`). |
+
+CI runs formatting, clippy, tests, `cargo deny`, `cargo machete`, `typos`, rustdoc, coverage, shell linting, the Markdown link checker and its unit tests, the interface snapshot check, and the WASM size check on pull requests, pushes to `main`, and the weekly schedule. Mutation testing runs in its scheduled workflow, and `cargo audit` is not currently executed by CI. The audit command uses the allowlist in `.cargo/audit.toml`.
+
+The Markdown link checker can also be run locally with:
 
 ```bash
 python3 scripts/check-markdown-links.py

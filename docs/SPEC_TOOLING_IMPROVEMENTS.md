@@ -1,12 +1,26 @@
 # Spec: TricklePay Contract Tooling Improvements
 
-**Status:** Draft  
-**Created:** 2026-11-22  
-**Owner:** Development Team
+- **Status:** Draft (partially implemented)
+- **Created:** 2026-11-22
+- **Last reviewed:** 2026-12-18
+- **Owner:** Development Team
 
 ## Overview
 
 This spec covers four critical tooling improvements for the TricklePay contracts repository that will enhance developer experience, streamline deployments, and improve CI/CD reliability. These improvements address gaps in TypeScript integration, deployment tracking, example documentation, and Rust toolchain management.
+
+## Current Implementation Status
+
+This draft remains open work. As of 2026-12-18, none of the four workstreams is complete:
+
+| Workstream | Status | Current state |
+| :--- | :--- | :--- |
+| 1. TypeScript bindings | Not implemented | No `make bindings` target, generated bindings, or TypeScript client exists. |
+| 2. Machine-readable deployment registry | Not implemented | `docs/DEPLOYMENT_RECORD_TEMPLATE.md` is a human-readable template; there is no `deployments.json`, and `scripts/deploy.sh` and `scripts/verify-deployment.sh` do not read or write one. |
+| 3. Integration examples script | Partial | `README.md` contains JavaScript examples for a subset of entry points, but `scripts/examples.sh` and its integration-guide link do not exist. |
+| 4. Rust version management | Partial | `README.md` and `rust-toolchain.toml` document the Rust 1.84+ requirement, `CONTRIBUTING.md` specifies the stable toolchain, and CI runs on stable, but `Cargo.toml` does not declare `rust-version` and CI has no exact MSRV job. |
+
+Other tooling work has landed since this draft was written, including coverage reporting, mutation testing, `cargo-deny`, spelling and unused dependency checks, pre-commit hooks, and release checks. Those separate additions do not complete the four workstreams proposed here.
 
 ## Background
 
