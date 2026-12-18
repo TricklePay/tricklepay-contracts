@@ -1212,15 +1212,15 @@ fn tokens_with_different_decimals_vest_withdraw_and_cancel_in_base_units() {
     //              Remaining withdrawable = 2_000_000_000_000_000_000. Refund = 1_000_000_000_000_000_000.
     t.set_time(850);
 
-    let preview_0 = t.contract.cancel_preview(&id_0);
+    let preview_0 = t.contract.cancel_preview(&id_0, &850);
     assert_eq!(preview_0.refund, 25);
     assert_eq!(preview_0.recipient_remaining, 55);
 
-    let preview_7 = t.contract.cancel_preview(&id_7);
+    let preview_7 = t.contract.cancel_preview(&id_7, &850);
     assert_eq!(preview_7.refund, 250_000_000);
     assert_eq!(preview_7.recipient_remaining, 250_000_000);
 
-    let preview_18 = t.contract.cancel_preview(&id_18);
+    let preview_18 = t.contract.cancel_preview(&id_18, &850);
     assert_eq!(preview_18.refund, 1_000_000_000_000_000_000);
     assert_eq!(preview_18.recipient_remaining, 2_000_000_000_000_000_000);
 
