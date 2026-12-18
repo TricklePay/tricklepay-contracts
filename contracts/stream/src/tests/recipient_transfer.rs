@@ -3,7 +3,7 @@
 use soroban_sdk::testutils::{Address as _, MockAuth, MockAuthInvoke};
 use soroban_sdk::{vec, Address, Event, IntoVal};
 
-use crate::events::RecipientTransferred;
+use crate::events::{RecipientTransferred, Withdrawn};
 use crate::{StreamError, StreamStatus};
 
 use super::helpers::{StreamTest, END, MIDPOINT, START};
@@ -368,5 +368,167 @@ fn cancel_after_transfer_refunds_sender_and_only_new_recipient_can_claim_remaind
     assert_eq!(t.contract.withdraw(&id), preview.recipient_remaining);
     assert_eq!(t.token.balance(&t.recipient), 125);
     assert_eq!(t.token.balance(&next), preview.recipient_remaining);
+    assert_eq!(t.token.balance(&t.contract.address), 0);
+}
+
+#[test]
+fn withdraw_many_after_transfer_requires_the_current_recipient() {
+    let t = StreamTest::setup(2_000);
+    t.set_time(START);
+    let unchanged_id = t.open_default_stream(600);
+    let transferred_id = t.open_default_stream(1_400);
+    let new_recipient = Address::generate(&t.env);
+    t.contract
+        .transfer_recipient(&transferred_id, &new_recipient);
+    t.set_time(MIDPOINT);
+
+    // The original recipient still authorizes the unchanged stream in the batch.
+    let ids = vec![&t.env, unchanged_id, transferred_id];
+    let invoke = MockAuthInvoke {
+        contract: &t.contract.address,
+        fn_name: "withdraw_many",
+        args: vec![&t.env, ids.clone().into_val(&t.env)],
+        sub_invokes: &[],
+    };
+    let original_auth = MockAuth {
+        address: &t.recipient,
+        invoke: &invoke,
+    };
+    t.env.mock_auths(core::slice::from_ref(&original_auth));
+    assert!(t.contract.try_withdraw_many(&ids).is_err());
+    assert_eq!(t.contract.get_stream(&unchanged_id).withdrawn, 0);
+    assert_eq!(t.contract.get_stream(&transferred_id).withdrawn, 0);
+    assert_eq!(t.token.balance(&t.contract.address), 2_000);
+
+    t.env.mock_auths(&[
+        original_auth,
+        MockAuth {
+            address: &new_recipient,
+            invoke: &invoke,
+        },
+    ]);
+    assert_eq!(t.contract.withdraw_many(&ids), vec![&t.env, 300, 700]);
+    assert_eq!(t.token.balance(&t.recipient), 300);
+    assert_eq!(t.token.balance(&new_recipient), 700);
+}
+
+#[test]
+fn withdraw_to_after_transfer_can_pay_the_old_recipient_as_destination() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(START);
+    let id = t.open_default_stream(1_000);
+    let new_recipient = Address::generate(&t.env);
+    t.contract.transfer_recipient(&id, &new_recipient);
+    t.set_time(MIDPOINT);
+
+    let amount = 250_i128;
+    let invoke = MockAuthInvoke {
+        contract: &t.contract.address,
+        fn_name: "withdraw_to",
+        args: vec![
+            &t.env,
+            id.into_val(&t.env),
+            t.recipient.clone().into_val(&t.env),
+            amount.into_val(&t.env),
+        ],
+        sub_invokes: &[],
+    };
+    t.env.mock_auths(&[MockAuth {
+        address: &t.recipient,
+        invoke: &invoke,
+    }]);
+    assert!(t
+        .contract
+        .try_withdraw_to(&id, &t.recipient, &amount)
+        .is_err());
+    assert_eq!(t.contract.get_stream(&id).withdrawn, 0);
+    assert_eq!(t.token.balance(&t.recipient), 0);
+
+    t.env.mock_auths(&[MockAuth {
+        address: &new_recipient,
+        invoke: &invoke,
+    }]);
+    assert_eq!(t.contract.withdraw_to(&id, &t.recipient, &amount), amount);
+    t.assert_latest_stream_event_topics(
+        Withdrawn {
+            recipient: new_recipient.clone(),
+            id,
+            amount,
+            destination: t.recipient.clone(),
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    );
+    assert_eq!(t.token.balance(&t.recipient), amount);
+    assert_eq!(t.token.balance(&new_recipient), 0);
+    assert_eq!(t.contract.get_stream(&id).withdrawn, amount);
+}
+
+#[test]
+fn sender_can_top_up_after_transfer_and_tokens_vest_to_the_new_recipient() {
+    let t = StreamTest::setup(1_500);
+    t.set_time(START);
+    let id = t.open_default_stream(1_000);
+    let new_recipient = Address::generate(&t.env);
+    t.contract.transfer_recipient(&id, &new_recipient);
+    t.set_time(MIDPOINT);
+
+    let added = 500_i128;
+    let transfer = MockAuthInvoke {
+        contract: &t.token_address,
+        fn_name: "transfer",
+        args: vec![
+            &t.env,
+            t.sender.clone().into_val(&t.env),
+            t.contract.address.clone().into_val(&t.env),
+            added.into_val(&t.env),
+        ],
+        sub_invokes: &[],
+    };
+    let topup = MockAuthInvoke {
+        contract: &t.contract.address,
+        fn_name: "topup_stream",
+        args: vec![&t.env, id.into_val(&t.env), added.into_val(&t.env)],
+        sub_invokes: core::slice::from_ref(&transfer),
+    };
+    t.env.mock_auths(&[MockAuth {
+        address: &t.recipient,
+        invoke: &topup,
+    }]);
+    assert!(t.contract.try_topup_stream(&id, &added).is_err());
+    assert_eq!(t.contract.get_stream(&id).total_amount, 1_000);
+    assert_eq!(t.token.balance(&t.sender), added);
+
+    t.env.mock_auths(&[MockAuth {
+        address: &t.sender,
+        invoke: &topup,
+    }]);
+    t.contract.topup_stream(&id, &added);
+    let stream = t.contract.get_stream(&id);
+    assert_eq!(stream.total_amount, 1_500);
+    assert_eq!(stream.recipient, new_recipient);
+    assert_eq!(t.contract.withdrawable(&id), 750);
+    assert_eq!(t.token.balance(&t.sender), 0);
+
+    t.set_time(END);
+    let withdraw = MockAuthInvoke {
+        contract: &t.contract.address,
+        fn_name: "withdraw",
+        args: vec![&t.env, id.into_val(&t.env)],
+        sub_invokes: &[],
+    };
+    t.env.mock_auths(&[MockAuth {
+        address: &t.recipient,
+        invoke: &withdraw,
+    }]);
+    assert!(t.contract.try_withdraw(&id).is_err());
+    assert_eq!(t.contract.get_stream(&id).withdrawn, 0);
+
+    t.env.mock_auths(&[MockAuth {
+        address: &new_recipient,
+        invoke: &withdraw,
+    }]);
+    assert_eq!(t.contract.withdraw(&id), 1_500);
+    assert_eq!(t.token.balance(&new_recipient), 1_500);
+    assert_eq!(t.token.balance(&t.recipient), 0);
     assert_eq!(t.token.balance(&t.contract.address), 0);
 }

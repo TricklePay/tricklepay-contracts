@@ -293,6 +293,37 @@ fn remaining_time_uses_ledger_time_and_returns_zero_when_complete_or_cancelled()
 }
 
 #[test]
+fn remaining_time_counts_down_to_end_across_cliff_and_topup() {
+    let t = StreamTest::setup(1_500);
+    let start = 200;
+    let cliff = 500;
+    let end = 1_200;
+    t.set_time(100);
+    let id = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &start,
+        &end,
+        &cliff,
+    );
+
+    assert_eq!(t.contract.status(&id), StreamStatus::Pending);
+    assert_eq!(t.contract.remaining_time(&id), 1_100);
+
+    t.set_time(cliff - 1);
+    assert_eq!(t.contract.remaining_time(&id), 701);
+    t.set_time(cliff);
+    let at_cliff = t.contract.remaining_time(&id);
+    assert_eq!(at_cliff, 700);
+
+    t.contract.topup_stream(&id, &500);
+    assert_eq!(t.contract.get_stream(&id).total_amount, 1_500);
+    assert_eq!(t.contract.remaining_time(&id), at_cliff);
+}
+
+#[test]
 fn stream_exists_reports_existing_unknown_cancelled_and_completed_streams() {
     let t = StreamTest::setup(1_000);
     t.set_time(100);
