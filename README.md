@@ -163,6 +163,11 @@ sequenceDiagram
 
 #### Batch stream creation (`create_streams`)
 
+| Client limit | Value | Applies to |
+| --- | ---: | --- |
+| `MAX_BATCH_SIZE` | 20 | Entries per creation batch or IDs per batch query |
+| `MAX_REFERENCE_LENGTH` | 64 | Bytes per stream reference |
+
 `create_streams` validates every entry before touching state, makes one token transfer for the summed amount, then stores each stream and emits one `Created` event per entry in input order. Any invalid entry rejects the entire batch without moving tokens, writing storage, or emitting events.
 
 ```mermaid

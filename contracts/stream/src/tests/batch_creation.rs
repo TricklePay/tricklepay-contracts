@@ -251,38 +251,46 @@ fn create_streams_emits_ordered_created_events_with_matching_recipients() {
         .create_streams(&t.sender, &t.token_address, &entries);
     assert_eq!(ids.get(0), Some(0));
     assert_eq!(ids.get(1), Some(1));
-    assert_eq!(t.event_publishers().get(1), Some(t.token_address.clone()));
+    assert_eq!(t.event_publishers().get(0), Some(t.token_address.clone()));
 
-    let all_events = t.env.events().all();
-    let events = all_events.events();
-    let first_created = Created {
-        sender: t.sender.clone(),
-        recipient: t.recipient.clone(),
-        id: 0,
-        token: t.token_address.clone(),
-        total_amount: 750,
-        start_time: START,
-        end_time: END,
-        cliff_time: START,
-        created_at: START,
-        reference: soroban_sdk::Bytes::new(&t.env),
-    }
-    .to_xdr(&t.env, &t.contract.address);
-    assert_eq!(events.get(2), Some(&first_created));
-    let second_created = Created {
-        sender: t.sender.clone(),
-        recipient: second,
-        id: 1,
-        token: t.token_address.clone(),
-        total_amount: 1_250,
-        start_time: START,
-        end_time: END,
-        cliff_time: START,
-        created_at: START,
-        reference: soroban_sdk::Bytes::new(&t.env),
-    }
-    .to_xdr(&t.env, &t.contract.address);
-    assert_eq!(events.get(3), Some(&second_created));
+    let published = t.env.events().all();
+    let events = published.events();
+    assert_eq!(
+        events.get(1).cloned(),
+        Some(
+            Created {
+                sender: t.sender.clone(),
+                recipient: t.recipient.clone(),
+                id: 0,
+                token: t.token_address.clone(),
+                total_amount: 750,
+                start_time: START,
+                end_time: END,
+                cliff_time: START,
+                created_at: START,
+                reference: soroban_sdk::Bytes::new(&t.env),
+            }
+            .to_xdr(&t.env, &t.contract.address),
+        )
+    );
+    assert_eq!(
+        events.get(2).cloned(),
+        Some(
+            Created {
+                sender: t.sender.clone(),
+                recipient: second,
+                id: 1,
+                token: t.token_address.clone(),
+                total_amount: 1_250,
+                start_time: START,
+                end_time: END,
+                cliff_time: START,
+                created_at: START,
+                reference: soroban_sdk::Bytes::new(&t.env),
+            }
+            .to_xdr(&t.env, &t.contract.address),
+        )
+    );
 }
 
 /// The batch works at exactly `MAX_BATCH_SIZE` entries, allocating ids
@@ -734,4 +742,172 @@ fn create_streams_allows_duplicate_recipients_without_shared_state() {
     let second_after = t.contract.get_stream(&1);
     assert_eq!(second_after, second_before);
     assert!(!second_after.cancelled);
+}
+
+#[test]
+fn get_streams_preserves_batch_metadata_in_requested_order() {
+    let t = StreamTest::setup(1_000);
+    let created_at = START - 10;
+    t.set_time(created_at);
+    let entries = vec![
+        &t.env,
+        entry(&t.env, t.recipient.clone(), 300, START, END, START),
+        entry(&t.env, Address::generate(&t.env), 700, START + 30, END, END),
+    ];
+    let ids = t
+        .contract
+        .create_streams(&t.sender, &t.token_address, &entries);
+    t.set_time(END);
+    let records =
+        t.contract
+            .get_streams(&vec![&t.env, ids.get(1).unwrap(), 99, ids.get(0).unwrap()]);
+    assert_eq!(records.len(), 3);
+    assert_eq!(records.get(1), Some(None));
+    for (index, amount) in [(0, 700), (2, 300)] {
+        let stream = records.get(index).unwrap().unwrap();
+        assert_eq!(stream.total_amount, amount);
+        assert_eq!(stream.created_at, created_at);
+        assert!(stream.reference.is_empty());
+    }
+}
+
+mod differential {
+    use super::*;
+    use proptest::prelude::*;
+    use soroban_sdk::xdr::ToXdr;
+
+    // Generate only the common domain of both entry points. Even a full
+    // batch stays under the aggregate cap, which has no single-call analogue.
+    type Spec = (bool, i128, u64, u64, u64);
+
+    fn specs() -> impl Strategy<Value = std::vec::Vec<Spec>> {
+        prop::collection::vec(
+            (
+                any::<bool>(),
+                1..=MAX_AMOUNT / i128::from(MAX_BATCH_SIZE),
+                0..=500u64,
+                1..=5000u64,
+                0..=5000u64,
+            ),
+            1..=MAX_BATCH_SIZE as usize,
+        )
+    }
+
+    fn inputs(t: &StreamTest, specs: &[Spec]) -> Vec<StreamInput> {
+        let other = Address::generate(&t.env);
+        let mut entries = Vec::new(&t.env);
+        for &(first, amount, delay, duration, cliff) in specs {
+            let recipient = if first { &t.recipient } else { &other };
+            let start = START + delay;
+            entries.push_back(entry(
+                &t.env,
+                recipient.clone(),
+                amount,
+                start,
+                start + duration,
+                start + cliff.min(duration),
+            ));
+        }
+        entries
+    }
+
+    fn encoded(bytes: soroban_sdk::Bytes) -> std::vec::Vec<u8> {
+        let mut buf = std::vec![0; bytes.len() as usize];
+        bytes.copy_into_slice(&mut buf);
+        buf
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(50))]
+
+        #[test]
+        fn batch_matches_repeated_single_creations(rows in specs()) {
+            let total = rows.iter().map(|row| row.1).sum();
+            let batch = StreamTest::setup(total);
+            let singles = StreamTest::setup(total);
+            batch.set_time(START);
+            singles.set_time(START);
+            let ids = batch.contract.create_streams(&batch.sender, &batch.token_address, &inputs(&batch, &rows));
+            prop_assert_eq!(ids.len() as usize, rows.len());
+            for (id, item) in ids.iter().zip(inputs(&singles, &rows).iter()) {
+                let single_id = singles.contract.create_stream(
+                    &singles.sender, &item.recipient, &singles.token_address, &item.total_amount,
+                    &item.start_time, &item.end_time, &item.cliff_time,
+                );
+                prop_assert_eq!(id, single_id);
+                // Each fixture generates addresses in the same sequence. Compare
+                // the complete serialized records, never host-local object handles.
+                let left = batch.contract.get_stream(&id).to_xdr(&batch.env);
+                let right = singles.contract.get_stream(&single_id).to_xdr(&singles.env);
+                prop_assert_eq!(encoded(left), encoded(right));
+            }
+            for t in [&batch, &singles] {
+                prop_assert_eq!(t.token.balance(&t.sender), 0);
+                prop_assert_eq!(t.token.balance(&t.contract.address), total);
+            }
+        }
+
+        #[test]
+        fn first_invalid_entry_determines_batch_error(
+            prefix in 0..MAX_BATCH_SIZE - 1, first in 0..5usize, gap in 1..5usize,
+        ) {
+            let t = StreamTest::setup(1_000);
+            t.set_time(START);
+            let invalid = [
+                entry(&t.env, t.recipient.clone(), 0, START, END, START),
+                entry(&t.env, t.recipient.clone(), MAX_AMOUNT + 1, START, END, START),
+                entry(&t.env, t.recipient.clone(), 1, END, END, END),
+                entry(&t.env, t.recipient.clone(), 1, START, END, START - 1),
+                entry(&t.env, t.recipient.clone(), 1, 0, START, 0),
+            ];
+            let bad = &invalid[first];
+            let Err(Ok(expected)) = t.contract.try_create_stream(
+                &t.sender, &bad.recipient, &t.token_address, &bad.total_amount,
+                &bad.start_time, &bad.end_time, &bad.cliff_time,
+            ) else { panic!("invalid single stream must return a contract error") };
+            let mut entries = Vec::new(&t.env);
+            for _ in 0..prefix {
+                entries.push_back(entry(&t.env, t.recipient.clone(), 1, START, END, START));
+            }
+            entries.push_back(bad.clone());
+            entries.push_back(invalid[(first + gap) % invalid.len()].clone());
+            prop_assert_eq!(t.contract.try_create_streams(&t.sender, &t.token_address, &entries), Err(Ok(expected)));
+            t.assert_nothing_happened(1_000);
+        }
+    }
+
+    // ADR "Batch creation rejects overlapping participants": single streams
+    // allow self-streams and token recipients. Shared sender == token is also
+    // batch-only invalid and covered by create_streams_rejects_invalid_shared_participants.
+    #[test]
+    fn overlapping_recipients_are_an_explicit_exception() {
+        for token_recipient in [false, true] {
+            let t = StreamTest::setup(1);
+            t.set_time(START);
+            let recipient = if token_recipient {
+                &t.token_address
+            } else {
+                &t.sender
+            };
+            let entries = single(&t.env, entry(&t.env, recipient.clone(), 1, START, END, START));
+            assert_eq!(
+                t.contract
+                    .try_create_streams(&t.sender, &t.token_address, &entries),
+                Err(Ok(StreamError::InvalidParticipant))
+            );
+            t.assert_nothing_happened(1);
+            assert_eq!(
+                t.contract.create_stream(
+                    &t.sender,
+                    recipient,
+                    &t.token_address,
+                    &1,
+                    &START,
+                    &END,
+                    &START
+                ),
+                0
+            );
+        }
+    }
 }

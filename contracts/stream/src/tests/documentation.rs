@@ -1,4 +1,4 @@
-﻿#![cfg(test)]
+#![cfg(test)]
 
 use crate::StreamError;
 use std::string::{String, ToString};
@@ -130,17 +130,15 @@ fn changelog_covers_every_entry_point() {
 }
 
 const INTERFACE_SNAPSHOT: &str = include_str!("../../../../docs/interface.txt");
-const CONTRACT_SOURCE: &str = include_str!("../contract.rs");
-
 #[test]
 fn readme_view_table_matches_contract_read_only_functions() {
     let contract_lines: std::vec::Vec<&str> = CONTRACT_SOURCE.lines().collect();
-    
+
     let views_section_start = contract_lines
         .iter()
         .position(|line| line.contains("// Views"))
         .expect("contract.rs must have a Views section marker");
-    
+
     let readonly_functions: std::collections::BTreeSet<String> = contract_lines
         .iter()
         .skip(views_section_start)
@@ -151,7 +149,7 @@ fn readme_view_table_matches_contract_read_only_functions() {
             Some(fn_name.to_string())
         })
         .collect();
-    
+
     let mutating_functions: std::collections::BTreeSet<&str> = [
         "create_stream",
         "withdraw",
@@ -164,12 +162,12 @@ fn readme_view_table_matches_contract_read_only_functions() {
     .iter()
     .copied()
     .collect();
-    
+
     let view_table_heading = README
         .lines()
         .position(|line| line.trim() == "### Read-only view functions")
         .expect("README must contain '### Read-only view functions' section");
-    
+
     let readme_view_functions: std::collections::BTreeSet<String> = README
         .lines()
         .skip(view_table_heading)
@@ -180,11 +178,7 @@ fn readme_view_table_matches_contract_read_only_functions() {
             let columns: std::vec::Vec<_> = line.split('|').map(str::trim).collect();
             if columns.len() >= 2 {
                 let view_cell = columns[1];
-                let fn_name = view_cell
-                    .trim_matches('`')
-                    .split('(')
-                    .next()?
-                    .trim();
+                let fn_name = view_cell.trim_matches('`').split('(').next()?.trim();
                 if !fn_name.is_empty() {
                     return Some(fn_name.to_string());
                 }
@@ -192,28 +186,29 @@ fn readme_view_table_matches_contract_read_only_functions() {
             None
         })
         .collect();
-    
+
     let mut missing_in_readme = std::vec::Vec::new();
     for fn_name in &readonly_functions {
-        if !mutating_functions.contains(fn_name.as_str()) 
-            && !readme_view_functions.contains(fn_name) {
+        if !mutating_functions.contains(fn_name.as_str())
+            && !readme_view_functions.contains(fn_name)
+        {
             missing_in_readme.push(fn_name.clone());
         }
     }
-    
+
     let mut extra_in_readme = std::vec::Vec::new();
     for fn_name in &readme_view_functions {
         if !readonly_functions.contains(fn_name) {
             extra_in_readme.push(fn_name.clone());
         }
     }
-    
+
     assert!(
         missing_in_readme.is_empty(),
         "README view table is missing the following read-only functions: {}",
         missing_in_readme.join(", ")
     );
-    
+
     assert!(
         extra_in_readme.is_empty(),
         "README view table contains functions that don't exist in contract: {}",
@@ -361,6 +356,30 @@ fn readme_resource_table_lists_required_entry_points() {
             table_rows.iter().any(|row| row.starts_with(point)),
             "README resource table is missing entry point '{}'",
             point
+        );
+    }
+}
+
+#[test]
+fn client_limits_match_the_published_abi() {
+    for (name, actual, pinned) in [
+        ("MAX_BATCH_SIZE", crate::MAX_BATCH_SIZE, 20),
+        ("MAX_REFERENCE_LENGTH", crate::MAX_REFERENCE_LENGTH, 64),
+    ] {
+        let guidance = "Update the README and CHANGELOG.md for any intentional ABI change";
+        assert_eq!(actual, pinned, "{name} changed. {guidance}");
+        let label = std::format!("`{name}`");
+        let documented = README.lines().find_map(|line| {
+            let mut cells = line.split('|').map(str::trim);
+            if cells.next() != Some("") || cells.next()? != label {
+                return None;
+            }
+            cells.next()?.parse::<u32>().ok()
+        });
+        assert_eq!(
+            documented,
+            Some(actual),
+            "README mismatch for {name}. {guidance}"
         );
     }
 }
