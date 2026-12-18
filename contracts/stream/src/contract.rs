@@ -264,12 +264,13 @@ impl StreamContract {
     /// 1. **Authorization** — `sender` must authorize the call.
     /// 2. **Batch shape** — empty or oversized batches are rejected.
     /// 3. **Shared participants** — [`StreamError::InvalidParticipant`] if
-    ///    `sender` or `token` is this contract's own address, or if `token` is
-    ///    the `sender`.
-    /// 4. **Entries, in input order** — participant addresses (the recipient
-    ///    must differ from the sender and be neither this contract's address
-    ///    nor the token), then amount, schedule, cliff, and future end time,
-    ///    using the same rules as `create_stream`.
+    ///    `sender` or `token` is this contract's own address.
+    /// 4. **Entries, in input order** — [`StreamError::InvalidParticipant`] if
+    ///    the entry's `recipient` is this contract's own address, then amount,
+    ///    schedule, cliff, and future end time, using the same rules as
+    ///    [`Self::create_stream`]. Self-streams (`recipient == sender`) and
+    ///    token contracts acting as `sender` or `recipient` are allowed, just
+    ///    as in `create_stream`.
     /// 5. **Combined amount** — [`StreamError::AmountTooLarge`] if summing the
     ///    entries overflows `i128` or exceeds [`MAX_AMOUNT`].
     /// 6. **Capacity** — [`StreamError::StreamCountExhausted`] if the id counter
@@ -297,9 +298,10 @@ impl StreamContract {
         }
 
         // 2. Shared participants. This contract's own address is never valid in
-        //    either role, and the token cannot also be the sender.
+        //    either role. The same participant rules as `create_stream` apply,
+        //    so self-streams and token contracts as participants are allowed.
         let this = env.current_contract_address();
-        if sender == this || token == this || token == sender {
+        if sender == this || token == this {
             return Err(StreamError::InvalidParticipant);
         }
 
@@ -307,7 +309,7 @@ impl StreamContract {
         //    its entries are valid, so a single failure rejects the lot.
         let now = env.ledger().timestamp();
         for entry in entries.iter() {
-            if entry.recipient == this || entry.recipient == token || entry.recipient == sender {
+            if entry.recipient == this {
                 return Err(StreamError::InvalidParticipant);
             }
             if entry.total_amount <= 0 {
@@ -642,6 +644,12 @@ impl StreamContract {
     /// check precedes the completion check. If all checks pass, the stream is
     /// frozen at the vested amount and the unvested remainder is refunded to
     /// the sender.
+    ///
+    /// Cancellation rewrites the stored record in place: `total_amount` becomes
+    /// the vested amount at `now`, `start_time` and `cliff_time` are clamped to
+    /// `min(original, now)`, `end_time` becomes `now`, and `cancelled` becomes
+    /// `true`. The original schedule remains in the `Created` and `ToppedUp`
+    /// events.
     ///
     /// # Examples
     ///

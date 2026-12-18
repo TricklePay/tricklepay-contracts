@@ -31,6 +31,7 @@ Add each new ADR to this list with its status and heading link.
 | [Stream references are opaque bounded bytes](#adr-stream-references-are-opaque-bounded-bytes) | Accepted |
 | [Batch creation rejects overlapping participants](#adr-batch-creation-rejects-overlapping-participants) | Accepted |
 | [Top-up increases rate and preserves end time](#adr-top-up-increases-rate-and-preserves-end-time) | Accepted |
+| [Cancellation rewrites the stored schedule in place](#adr-cancellation-rewrites-the-stored-schedule-in-place) | Accepted |
 
 ## New ADR template note
 
@@ -1151,4 +1152,89 @@ cancellations, or view calls.
   and `withdraw_and_cancel_do_not_extend_the_instance_ttl`) — tests pinning both
   sides of the policy.
 
-  
+## ADR: Cancellation Rewrites the Stored Schedule in Place
+
+**Status:** Accepted
+
+### Context
+
+`cancel` stops a stream early and must freeze the remaining balance so no
+further tokens vest. The stored `Stream` record has no separate original
+schedule fields. The implementation therefore rewrites the existing schedule in
+place: it sets `total_amount` to the vested amount, clamps `start_time` and
+`cliff_time` to `min(original, now)`, and sets `end_time` to `now`.
+
+After cancellation, `get_stream` no longer returns the schedule that was
+originally agreed. Clients that need to display the original start, cliff, or
+end time must consult emitted events.
+
+### Decision
+
+Keep the in-place rewrite rather than adding original-schedule fields to
+`Stream`. The rewrite avoids a storage and ABI migration and keeps the existing
+record layout and lifecycle invariants intact. When `cancel` succeeds at ledger
+timestamp `now`:
+
+- `total_amount` becomes the amount vested at `now` (possibly `0` if nothing
+  has vested yet).
+- `start_time` becomes `min(original_start_time, now)`.
+- `cliff_time` becomes `min(original_cliff_time, now)`.
+- `end_time` becomes `now`.
+- `cancelled` becomes `true`.
+- `sender`, `recipient`, `token`, `withdrawn`, `created_at`, and `reference`
+  are left unchanged.
+
+The original schedule remains available in the event history:
+
+- `Created` records the initial `total_amount`, `start_time`, `end_time`, and
+  `cliff_time` (along with the stream's `created_at` and `reference`).
+- Each `ToppedUp` records `added_amount`, `new_total_amount`, and
+  `new_end_time`. Under the top-up rate model, `new_end_time` equals the
+  original end time, and the latest `new_total_amount` is the total in force
+  before cancellation.
+- `Cancelled` records the final settlement (`recipient_amount` and
+  `sender_refund`) but does not carry the original schedule.
+
+Indexers and clients can reconstruct the original schedule from `Created` and
+apply any `ToppedUp` events in ledger order. A topped-up stream cannot recover
+its pre-cancellation total from `get_stream` alone, because `total_amount` is
+overwritten by the top-up and then rewritten again by cancellation.
+
+### Alternatives considered
+
+1. **Add original-schedule fields to `Stream` and preserve them through
+   cancellation.** This would keep everything in `get_stream`, but it changes
+   the public `Stream` layout and persistent storage format, requiring a
+   migration for existing streams and regenerated clients. Rejected: the
+   original values are already in immutable events, and rewriting the current
+   schedule keeps the cancellation arithmetic and views simple.
+2. **Stop rewriting the schedule and derive cancellation behavior from
+   `cancelled` plus a new cancellation timestamp.** This also requires new
+   storage and ABI fields and changes how every vesting and progress view treats
+   a cancelled stream. Rejected for the same migration and complexity reasons.
+
+### Consequences
+
+- `get_stream` after cancellation reflects the frozen settlement state, not the
+  original schedule. Clients showing the agreed schedule must read `Created` and
+  `ToppedUp` events.
+- The stored schedule remains internally consistent: after cancellation
+  `start_time <= end_time` (they are equal when cancellation precedes the
+  original start), `cliff_time` stays within `[start_time, end_time]`, and no
+  further vesting is possible.
+- `total_amount` can be `0` on a cancelled stream when nothing had vested (for
+  example before `start_time` or before `cliff_time`); it is never negative and
+  never exceeds `MAX_AMOUNT`.
+
+### Related references
+
+- [README.md § Worked example: `cancel`](../README.md#worked-example-cancel) —
+  user-facing description of the rewritten fields and event history.
+- [README.md § `locked`: a precise figure, not a synonym for "still
+  escrowed"](../README.md#locked-a-precise-figure-not-a-synonym-for-still-escrowed) —
+  view behavior after cancellation.
+- [THREAT_MODEL.md § Invariants](../THREAT_MODEL.md#invariants) — accounting
+  and schedule invariants covering the rewritten fields.
+- `contracts/stream/src/contract.rs`, `cancel` — in-place rewrite implementation.
+- `contracts/stream/src/tests/cancellation.rs` — tests pinning rewritten fields
+  and event preservation.
