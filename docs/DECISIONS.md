@@ -29,6 +29,7 @@ Add each new ADR to this list with its status and heading link.
 | [Withdrawal accounting](./ADR_WITHDRAWAL_ACCOUNTING.md#withdrawal-accounting-decision) | Accepted |
 | [Recipient transfer rights](#adr-recipient-transfer-rights) | Accepted |
 | [Stream references are opaque bounded bytes](#adr-stream-references-are-opaque-bounded-bytes) | Accepted |
+| [Batch creation rejects overlapping participants](#adr-batch-creation-rejects-overlapping-participants) | Accepted |
 | [Top-up increases rate and preserves end time](#adr-top-up-increases-rate-and-preserves-end-time) | Accepted |
 | [Cancellation rewrites the stored schedule in place](#adr-cancellation-rewrites-the-stored-schedule-in-place) | Accepted |
 
@@ -64,19 +65,138 @@ status and a link to its heading in the index above.
 
 ## ADR: Stream References are Opaque Bounded Bytes
 
-- **Status**: Accepted
-- **Context**: Payroll and invoice integrations need to correlate streams with
-  records in an external system, but reference formats vary by integration.
-- **Decision**: A stream reference is an opaque `Bytes` value of at most 64
-  bytes. UTF-8 is recommended for readable identifiers, but the contract does
-  not validate text encoding or normalize contents. An empty byte string means
-  no reference.
-- **API**: `create_stream_with_reference` adds the reference parameter.
-  `create_stream` remains source-compatible at the entry-point level and creates
-  streams with an empty reference.
-- **Consequences**: The reference is copied into stream storage and the
-  `Created` event. References over 64 bytes are rejected with
-  `StreamError::ReferenceTooLong` (code 16) before state or token changes.
+**Status:** Accepted
+
+### Context
+
+Payroll and invoice integrations need to correlate streams with records in an
+external system, but reference formats vary by integration. The reference must
+also fit in stream storage and in the `Created` event without imposing an
+encoding contract on callers.
+
+### Decision
+
+`create_stream_with_reference` accepts a `reference: Bytes` value of at most
+`MAX_REFERENCE_LENGTH` (64) bytes. The contract treats the value as opaque: it
+does not validate UTF-8, parse a format, or normalize its contents. Empty bytes
+mean no reference, and `create_stream` continues to store an empty reference.
+
+The reference is immutable after stream creation. There is no update entry
+point, and later lifecycle operations such as top-ups, recipient transfers, and
+cancellation preserve the stored value. The same bytes are copied into the
+`Stream` record and published in the `Created` event.
+
+References longer than 64 bytes are rejected with
+`StreamError::ReferenceTooLong` before any state or token changes.
+
+### Alternatives considered
+
+1. **Store a human-readable `String`.** Rejected: it would force UTF-8
+   validation and encoding rules on every integrator, reject binary
+   identifiers, and make the bound depend on character encoding rather than a
+   fixed byte budget.
+2. **Store only a 32-byte hash of the caller's identifier.** Rejected: a hash
+   cannot be reversed for display or reconciliation, hides the caller's
+   original identifier on-chain, and still requires callers to retain the
+   preimage. A fixed bound on the original bytes is simpler and preserves exact
+   values.
+3. **Omit the field and correlate only off-chain.** Rejected: external records
+   would have to be joined using transaction hashes, event ordering, or a
+   separate database, and that correlation would be unavailable when reading a
+   stream directly from contract storage.
+4. **Allow unbounded bytes.** Rejected: unbounded storage and event payloads
+   increase ledger resource costs and make batch creation budgets harder to
+   bound. The 64-byte cap covers readable invoice and payroll identifiers while
+   keeping the footprint predictable.
+
+### Consequences
+
+- Integrators get an exact, stable correlation value in both stream storage and
+  the `Created` event, and can choose their own text or binary format within
+  64 bytes.
+- A reference cannot be corrected after creation; callers that need a new
+  value must create a new stream.
+- Indexers cannot assume the bytes are UTF-8 and must decode or display them
+  according to their own integration rules.
+
+### Related references
+
+- [contracts/stream/src/contract.rs](../contracts/stream/src/contract.rs) —
+  `create_stream_with_reference` and `MAX_REFERENCE_LENGTH`.
+- [contracts/stream/src/tests/creation.rs](../contracts/stream/src/tests/creation.rs) —
+  reference storage, maximum-length and non-UTF-8 round trips, and rejection
+  boundaries.
+- [contracts/stream/src/tests/events.rs](../contracts/stream/src/tests/events.rs) —
+  `Created` event payload includes the reference.
+
+## ADR: Batch Creation Rejects Overlapping Participants
+
+**Status:** Accepted
+
+### Context
+
+`create_stream` rejects only the stream contract's own address in the sender,
+recipient, and token roles. It deliberately permits self-streams, a token
+contract as a participant, and the token contract as the sender, preserving
+single-stream composability.
+
+`create_streams` shares one sender and one token across every entry in an
+atomic payroll or grant batch. Reusing `create_stream`'s permissive checks
+would also allow overlapping roles in a bulk call: a recipient equal to the
+shared sender or token, or a token equal to the shared sender. In a batch those
+overlaps are far more likely to be configuration mistakes than intentional
+self-streams, and discovering them after creation would leave multiple
+unintended streams in place.
+
+### Decision
+
+`create_streams` validates roles more strictly than `create_stream`:
+
+- The shared `sender` and `token` must not be the stream contract itself, and
+  `token` must not equal `sender`.
+- Every entry's `recipient` must differ from `sender` and must be neither the
+  stream contract nor `token`.
+
+All violations return `StreamError::InvalidParticipant` before IDs are
+allocated, tokens move, or events are published. `create_stream` keeps its
+existing rules so self-streams and token-as-participant integrations continue
+to work one stream at a time.
+
+### Alternatives considered
+
+1. **Use the exact `create_stream` rules for `create_streams`.** Rejected:
+   overlapping roles in a batch are easy to introduce accidentally and would
+   silently create unintended streams, especially because a failed batch is
+   otherwise atomic.
+2. **Tighten `create_stream` to match `create_streams`.** Rejected: that would
+   remove the documented self-stream use case and break composability for
+   integrations where a token contract participates as sender or recipient.
+3. **Reject only `sender == token` in the shared checks and allow recipients to
+   equal the sender or token.** Rejected: it leaves the recipient role
+   ambiguous in a batch and lets a per-entry typo create a stream that pays the
+   sender or the token contract.
+4. **Introduce a dedicated batch-participant error code.** Rejected:
+   `InvalidParticipant` already describes the failure, and adding an error
+   variant would change the contract ABI for no additional caller benefit.
+
+### Consequences
+
+- Batch callers cannot reuse the sender or token as a recipient. Recipients
+  may still repeat across entries, and the contract address remains invalid in
+  every role.
+- A malformed participant list fails the entire batch before any state change,
+  so callers can correct the input and retry without cleanup.
+- The difference from `create_stream` is intentional and pinned by tests.
+
+### Related references
+
+- [DESIGN_BATCH_STREAM_CREATION.md](./DESIGN_BATCH_STREAM_CREATION.md) —
+  proposed batch API and validation order.
+- [contracts/stream/src/contract.rs](../contracts/stream/src/contract.rs) —
+  `create_streams` participant validation.
+- [contracts/stream/src/tests/batch_creation.rs](../contracts/stream/src/tests/batch_creation.rs) —
+  `create_streams_rejects_invalid_entry_participants` and
+  `create_streams_rejects_invalid_shared_participants`.
 
 ## ADR 1: Enumeration is off-chain, not an entry point
 
@@ -896,7 +1016,7 @@ Additionally:
 ### Related references
 
 - [DESIGN_TOPUP.md](DESIGN_TOPUP.md) — full design rationale and edge cases.
-- [contracts/stream/src/contract.rs](../contracts/stream/src/contract.rs#L344) —
+- [contracts/stream/src/contract.rs](../contracts/stream/src/contract.rs) —
   `topup_stream` implementation.
 - [contracts/stream/src/tests/topup.rs](../contracts/stream/src/tests/topup.rs) —
   unit and integration tests for `topup_stream`.

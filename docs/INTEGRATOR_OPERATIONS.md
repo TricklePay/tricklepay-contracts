@@ -341,6 +341,43 @@ The formulas match the contract's on-chain arithmetic exactly:
 
 Recomputing these values client-side costs virtually nothing, allows smooth real-time progress animations, and keeps the dashboard resilient against network latency.
 
+### Remaining Time and Creation Time for Dashboards
+
+`remaining_time(id)` and `Stream.created_at` answer different questions and are both denominated in ledger time:
+
+- **`remaining_time(id)`** returns the number of seconds from the current ledger timestamp to `end_time`, computed as `end_time.saturating_sub(now)` using ledger time, not a browser or server wall clock. It returns `0` once `now >= end_time` and immediately for any cancelled stream, even when the original `end_time` is still in the future. It says nothing about the cliff: a stream before `cliff_time` still reports the full duration to `end_time` even though `withdrawable` is `0`.
+- **`created_at`** is the ledger timestamp at which the creation transaction ran, stored on `Stream` and emitted in `Created`. It is not `start_time`: a future-dated stream has `created_at < start_time`, while a backdated stream can have `start_time < created_at`. Do not use `created_at` as the vesting start or as a withdrawal eligibility check. All streams created in one `create_streams` batch share the same `created_at`.
+
+**Short example:** Suppose a stream is created at ledger time `1_700_000_000` with `start_time = 1_700_100_000`, `cliff_time = 1_700_200_000`, and `end_time = 1_700_300_000`. At ledger time `1_700_150_000`:
+
+- `created_at` is `1_700_000_000` (the creation time, not `start_time`).
+- `remaining_time` is `150_000` seconds until `end_time`, even though the cliff has not been reached and `withdrawable` is `0`.
+- If the sender cancels at that time, `remaining_time` becomes `0`, while `created_at` remains `1_700_000_000`.
+
+**Ledger time lags wall clock time.** Ledger timestamps advance when ledgers close (roughly every five seconds, and possibly later during network stalls), so they do not track `Date.now()` or a local system clock. A dashboard that compares `end_time` or `created_at` with wall-clock time can show a countdown or age that disagrees with the contract. Read the latest ledger close time from RPC for calculations, or call `remaining_time` and the stream views directly, and resync whenever a new ledger is observed. The contract-side behavior is covered by [`remaining_time_uses_ledger_time_and_returns_zero_when_complete_or_cancelled`](../contracts/stream/src/tests/views.rs) and [`stream_created_at_current_ledger_time_vests_from_zero`](../contracts/stream/src/tests/creation.rs).
+
+## Batch Stream Creation Guidance
+
+`create_streams(sender, token, entries)` opens between 1 and 20 streams for one sender and token in a single atomic call. Each `StreamInput` supplies its own recipient, amount, and schedule, and the call returns a `Vec<u64>` of new stream ids in the same order as `entries`.
+
+- **Entry limit:** `MAX_BATCH_SIZE` is 20. An empty list fails with `StreamError::EmptyBatch` (code 15); more than 20 entries fails with `StreamError::BatchTooLarge` (code 14) before any entry is validated or tokens move.
+- **All-or-nothing validation:** Every entry is validated before the single token transfer, storage writes, or event publication. One invalid entry rejects the entire batch with the first error encountered in the contract's validation order; no id is consumed, no stream is created, no token moves, and no event is emitted. For example, if the first entry has `start_time >= end_time` and a later entry has `total_amount <= 0`, the call returns `StreamError::InvalidTimeRange` and nothing is created.
+- **Validation order:** The sender authorizes first, then the batch shape (non-empty, at most 20), shared participants (`sender` and `token` cannot be the contract, and `token` cannot be the sender), each entry in input order (recipient, amount, time range, cliff, future end time), the combined amount, and finally id capacity. The first failing check determines the returned `StreamError`.
+- **Combined amount ceiling:** Each entry's `total_amount` must be positive and at most `MAX_AMOUNT`, and the sum of all entries must fit in `i128` and remain at or below `MAX_AMOUNT` (9,223,372,036,854,775,807 base units). A batch whose entries are individually valid but whose combined total exceeds the ceiling fails with `StreamError::AmountTooLarge` and moves no tokens. The sender's balance must cover that single combined transfer.
+- **Ids, events, and timestamps:** Accepted entries get consecutive ids starting from the contract's current `stream_count`, in input order. After the single combined token transfer, the contract emits one `Created` event per entry in ascending id order; there is no separate batch event. Every stream in the batch gets the same `created_at` ledger timestamp and an empty `reference`.
+
+### Splitting a Larger Payroll
+
+To pay more than 20 recipients, or to keep a batch under the combined amount ceiling, split the payroll into batches of at most 20 entries whose summed amounts are each at most `MAX_AMOUNT`. Submit one `create_streams` call per batch. Each call requires the sender's authorization and makes one token transfer. Each batch commits independently: if one call fails, none of that batch's streams are created, while previously successful batches remain on-chain. Fix the failing batch and submit it again.
+
+### Mapping Returned Ids to Entries
+
+The returned vector is positional: `ids[i]` is the stream id for `entries[i]` in the same call. Pair each entry with its returned id immediately after the call succeeds; for a chunked payroll, keep that mapping as you submit each chunk.
+
+- Do not calculate ids from a previous batch or assume they are contiguous across separate calls: another transaction can create streams between your calls, and the contract allocates each batch from the current `stream_count`.
+- `Created` events follow the same input order as the ids, but the returned vector is the authoritative mapping between an input entry and its id.
+- Because each batch is atomic, a failed call creates none of its streams. If a submission result is unknown (for example, a timeout), follow the [Recommended Client Retry Behavior](#recommended-client-retry-behavior) and check the stream ids or `Created` events before resubmitting to avoid duplicate streams.
+
 ## Top-Up, Destination Withdrawal, and Batch Withdrawal Guidance
 
 ### Keeping `total_amount` Current from `ToppedUp` Events (`topup_stream`)

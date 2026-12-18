@@ -3,14 +3,14 @@
 WASM_TARGET := wasm32v1-none
 WASM := target/$(WASM_TARGET)/release/tricklepay_stream.wasm
 
-.PHONY: all check build wasm test fmt fmt-check lint audit clean deploy check-manifest check-markdown-links test-markdown-links snapshot help docs check-release-overflow test-release-overflow test-deployment-scripts test-diff-interface install-hooks typos machete
+.PHONY: all check build wasm test fmt fmt-check lint audit clean deploy check-manifest check-audit-scope check-markdown-links test-markdown-links snapshot help docs check-release-overflow test-release-overflow test-deployment-scripts test-diff-interface install-hooks typos machete
 
 # help is the default target; running plain `make` lists available targets.
 .DEFAULT_GOAL := help
 
 # Check the release overflow setting and the built contract interface.
 # Use this before opening a pull request.
-all check: check-release-overflow check-manifest fmt-check lint test audit
+all check: check-release-overflow check-manifest fmt-check lint test check-audit-scope audit
 	./scripts/diff-interface.sh
 
 release-check: ## Verify release readiness: manifest, build locked, hash, and changelog.
@@ -46,6 +46,9 @@ test-release-overflow: ## Run unit tests for scripts/check-release-overflow.sh.
 
 check-manifest: ## Verify Cargo manifests parse without resolving remote dependencies.
 	cargo metadata --no-deps --locked
+
+check-audit-scope: ## Verify AUDIT_READINESS.md lists every public entry point and its test module.
+	python3 scripts/check-audit-scope.py
 
 check-markdown-links: ## Check relative Markdown files and heading anchors.
 	python3 scripts/check-markdown-links.py
