@@ -31,6 +31,7 @@ mod cancellation;
 mod creation;
 mod documentation;
 mod events;
+mod interface_types;
 mod golden_events;
 mod proptest_escrow;
 mod proptest_withdraw_many;
