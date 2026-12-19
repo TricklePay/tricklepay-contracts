@@ -3,7 +3,7 @@
 WASM_TARGET := wasm32v1-none
 WASM := target/$(WASM_TARGET)/release/tricklepay_stream.wasm
 
-.PHONY: all check build wasm test fmt fmt-check lint audit clean deploy check-manifest check-audit-scope check-markdown-links test-markdown-links snapshot help docs check-release-overflow test-release-overflow test-deployment-scripts test-diff-interface test-audit-scope install-hooks typos machete
+.PHONY: all check build wasm test fmt fmt-check lint audit clean deploy check-manifest check-audit-scope check-markdown-links test-markdown-links snapshot help docs check-release-overflow test-release-overflow test-deployment-scripts test-diff-interface test-wasm-size test-audit-scope install-hooks typos machete
 
 # help is the default target; running plain `make` lists available targets.
 .DEFAULT_GOAL := help
@@ -64,6 +64,9 @@ test-diff-interface: ## Run unit tests for scripts/diff-interface.sh.
 
 test-audit-scope: ## Run unit tests for scripts/check-audit-scope.py.
 	python3 scripts/test_check_audit_scope.py
+
+test-wasm-size: ## Run unit tests for scripts/check-wasm-size.sh.
+	python3 scripts/test_check_wasm_size.py
 
 snapshot: wasm ## Regenerate the checked-in contract interface snapshot.
 	stellar contract info interface --wasm $(WASM) --output rust > docs/interface.txt
