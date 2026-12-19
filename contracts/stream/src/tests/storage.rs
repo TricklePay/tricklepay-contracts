@@ -844,3 +844,31 @@ fn withdrawable_many_does_not_extend_a_decayed_stream_ttl() {
     assert_eq!(amounts, soroban_sdk::vec![&t.env, 500]);
     assert_eq!(t.stream_ttl(id), before);
 }
+
+/// `stream_exists` reads presence only, so a decayed entry stays decayed, for
+/// an open and for a cancelled stream alike.
+#[test]
+fn stream_exists_does_not_postpone_ttl_decay() {
+    let (t, id) = decayed_stream();
+    let before = t.stream_ttl(id);
+
+    assert!(t.contract.stream_exists(&id));
+    assert!(!t.contract.stream_exists(&(id + 1)));
+    assert_eq!(t.stream_ttl(id), before);
+}
+
+#[test]
+fn stream_exists_on_a_cancelled_stream_does_not_postpone_ttl_decay() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+    let id = t.open_default_stream(1_000);
+    t.set_time(600);
+    t.contract.cancel(&id);
+
+    t.set_sequence(ENTRY_TTL - BUMP_THRESHOLD + 1);
+    let before = t.stream_ttl(id);
+    assert!(before < BUMP_THRESHOLD);
+
+    assert!(t.contract.stream_exists(&id));
+    assert_eq!(t.stream_ttl(id), before);
+}
