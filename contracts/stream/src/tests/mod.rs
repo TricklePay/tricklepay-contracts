@@ -31,6 +31,8 @@ mod cancellation;
 mod creation;
 mod documentation;
 mod events;
+mod proptest_batch_creation;
+mod proptest_cancel_split;
 mod proptest_escrow;
 mod readme_examples;
 mod recipient_transfer;
