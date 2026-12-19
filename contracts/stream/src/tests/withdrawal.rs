@@ -1695,3 +1695,83 @@ fn withdraw_to_destination_equals_token_contract_succeeds_and_emits_event() {
     assert_eq!(t.contract.get_stream(&id).withdrawn, 300);
     assert_eq!(t.contract.withdrawable(&id), 200);
 }
+
+/// `withdraw_many` publishes one `Withdrawn` event per paid stream, in input
+/// order, with the recipient as destination, and none for a stream that has
+/// nothing to pay.
+#[test]
+fn withdraw_many_emits_one_withdrawn_event_per_paid_stream_in_order() {
+    use soroban_sdk::{vec, xdr, Event};
+
+    use crate::events::Withdrawn;
+
+    let t = StreamTest::setup(3_000);
+    t.set_time(100);
+    let first_recipient = Address::generate(&t.env);
+    let second_recipient = Address::generate(&t.env);
+    let first = t.contract.create_stream(
+        &t.sender,
+        &first_recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+    );
+    // Starts after the batch runs, so it has nothing to pay.
+    let idle = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &2_000,
+        &3_000,
+        &2_000,
+    );
+    let last = t.contract.create_stream(
+        &t.sender,
+        &second_recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+    );
+
+    t.set_time(600);
+    let amounts = t.contract.withdraw_many(&vec![&t.env, first, idle, last]);
+    assert_eq!(amounts, vec![&t.env, 500, 0, 500]);
+
+    let expected = [
+        Withdrawn {
+            recipient: first_recipient.clone(),
+            id: first,
+            amount: 500,
+            destination: first_recipient.clone(),
+        }
+        .to_xdr(&t.env, &t.contract.address),
+        Withdrawn {
+            recipient: second_recipient.clone(),
+            id: last,
+            amount: 500,
+            destination: second_recipient.clone(),
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    ];
+    let body = |event: &xdr::ContractEvent| {
+        let xdr::ContractEventBody::V0(body) = &event.body;
+        (body.topics.clone(), body.data.clone())
+    };
+    let contract_id = expected[0].contract_id.clone();
+    let published: std::vec::Vec<_> = t
+        .env
+        .events()
+        .all()
+        .events()
+        .iter()
+        .filter(|event| event.contract_id == contract_id)
+        .map(body)
+        .collect();
+    let expected: std::vec::Vec<_> = expected.iter().map(body).collect();
+    assert_eq!(published, expected);
+}
