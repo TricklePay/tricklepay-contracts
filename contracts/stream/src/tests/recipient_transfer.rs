@@ -532,3 +532,46 @@ fn sender_can_top_up_after_transfer_and_tokens_vest_to_the_new_recipient() {
     assert_eq!(t.token.balance(&t.recipient), 0);
     assert_eq!(t.token.balance(&t.contract.address), 0);
 }
+
+/// After a transfer only the new recipient can use `withdraw_amount`.
+#[test]
+fn withdraw_amount_after_transfer_pays_only_the_new_recipient() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(START);
+    let id = t.open_default_stream(1_000);
+    let new_recipient = Address::generate(&t.env);
+
+    t.set_time(MIDPOINT);
+    t.contract.transfer_recipient(&id, &new_recipient);
+
+    // The old recipient's authorization alone is rejected.
+    let old_invoke = MockAuthInvoke {
+        contract: &t.contract.address,
+        fn_name: "withdraw_amount",
+        args: vec![&t.env, id.into_val(&t.env), 200i128.into_val(&t.env)],
+        sub_invokes: &[],
+    };
+    t.env.set_auths(&[t.auth_entry(&t.recipient, &old_invoke)]);
+    assert!(t.contract.try_withdraw_amount(&id, &200).is_err());
+    assert_eq!(t.contract.get_stream(&id).withdrawn, 0);
+
+    // The new recipient can take a partial amount.
+    t.env.mock_all_auths();
+    assert_eq!(t.contract.withdraw_amount(&id, &200), 200);
+    assert_eq!(t.token.balance(&new_recipient), 200);
+    assert_eq!(t.token.balance(&t.recipient), 0);
+
+    // The remaining balance is what is still vested and unpaid.
+    assert_eq!(t.contract.get_stream(&id).withdrawn, 200);
+    assert_eq!(t.contract.withdrawable(&id), 300);
+
+    t.assert_latest_stream_event_topics(
+        Withdrawn {
+            recipient: new_recipient.clone(),
+            id,
+            amount: 200,
+            destination: new_recipient.clone(),
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    );
+}
