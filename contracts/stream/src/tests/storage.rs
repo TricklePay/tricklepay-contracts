@@ -774,3 +774,101 @@ fn topup_restores_decayed_stream_and_instance_ttls() {
     assert_eq!(t.instance_ttl(), ENTRY_TTL);
     assert_eq!(t.contract.get_stream(&id).total_amount, 1_500);
 }
+
+// ── Single-stream views and TTL ──────────────────────────────────────────────
+
+/// A stream whose entry has decayed just below `BUMP_THRESHOLD`.
+fn decayed_stream() -> (StreamTest<'static>, u64) {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+    let id = t.open_default_stream(1_000);
+    t.set_sequence(ENTRY_TTL - BUMP_THRESHOLD + 1);
+    assert!(t.stream_ttl(id) < BUMP_THRESHOLD);
+    (t, id)
+}
+
+#[test]
+fn rate_per_second_restores_a_decayed_stream_ttl() {
+    let (t, id) = decayed_stream();
+    assert_eq!(t.contract.rate_per_second(&id), 1);
+    assert_eq!(t.stream_ttl(id), ENTRY_TTL);
+}
+
+#[test]
+fn remaining_time_restores_a_decayed_stream_ttl() {
+    let (t, id) = decayed_stream();
+    t.set_time(600);
+    assert_eq!(t.contract.remaining_time(&id), 500);
+    assert_eq!(t.stream_ttl(id), ENTRY_TTL);
+}
+
+#[test]
+fn vested_at_restores_a_decayed_stream_ttl() {
+    let (t, id) = decayed_stream();
+    assert_eq!(t.contract.vested_at(&id, &600), 500);
+    assert_eq!(t.stream_ttl(id), ENTRY_TTL);
+}
+
+#[test]
+fn locked_restores_a_decayed_stream_ttl() {
+    let (t, id) = decayed_stream();
+    t.set_time(600);
+    assert_eq!(t.contract.locked(&id), 500);
+    assert_eq!(t.stream_ttl(id), ENTRY_TTL);
+}
+
+#[test]
+fn progress_restores_a_decayed_stream_ttl() {
+    let (t, id) = decayed_stream();
+    t.set_time(600);
+    assert_eq!(t.contract.progress(&id), 5_000);
+    assert_eq!(t.stream_ttl(id), ENTRY_TTL);
+}
+
+#[test]
+fn status_restores_a_decayed_stream_ttl() {
+    let (t, id) = decayed_stream();
+    t.set_time(600);
+    assert_eq!(t.contract.status(&id), crate::StreamStatus::Streaming);
+    assert_eq!(t.stream_ttl(id), ENTRY_TTL);
+}
+
+/// The read-only batch view is the counter-example: it must not extend the
+/// TTL, as the table in the storage module docs states.
+#[test]
+fn withdrawable_many_does_not_extend_a_decayed_stream_ttl() {
+    let (t, id) = decayed_stream();
+    let before = t.stream_ttl(id);
+    t.set_time(600);
+    let amounts = t.contract.withdrawable_many(&soroban_sdk::vec![&t.env, id]);
+    assert_eq!(amounts, soroban_sdk::vec![&t.env, 500]);
+    assert_eq!(t.stream_ttl(id), before);
+}
+
+/// `stream_exists` reads presence only, so a decayed entry stays decayed, for
+/// an open and for a cancelled stream alike.
+#[test]
+fn stream_exists_does_not_postpone_ttl_decay() {
+    let (t, id) = decayed_stream();
+    let before = t.stream_ttl(id);
+
+    assert!(t.contract.stream_exists(&id));
+    assert!(!t.contract.stream_exists(&(id + 1)));
+    assert_eq!(t.stream_ttl(id), before);
+}
+
+#[test]
+fn stream_exists_on_a_cancelled_stream_does_not_postpone_ttl_decay() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+    let id = t.open_default_stream(1_000);
+    t.set_time(600);
+    t.contract.cancel(&id);
+
+    t.set_sequence(ENTRY_TTL - BUMP_THRESHOLD + 1);
+    let before = t.stream_ttl(id);
+    assert!(before < BUMP_THRESHOLD);
+
+    assert!(t.contract.stream_exists(&id));
+    assert_eq!(t.stream_ttl(id), before);
+}
