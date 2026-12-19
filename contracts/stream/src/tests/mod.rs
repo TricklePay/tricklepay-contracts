@@ -30,6 +30,7 @@ mod budget;
 mod cancellation;
 mod creation;
 mod documentation;
+mod error_reachability;
 mod events;
 mod golden_encoding;
 mod proptest_escrow;
