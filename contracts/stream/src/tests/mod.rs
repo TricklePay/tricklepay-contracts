@@ -32,6 +32,7 @@ mod creation;
 mod documentation;
 mod events;
 mod proptest_escrow;
+mod proptest_topup_vesting;
 mod readme_examples;
 mod recipient_transfer;
 mod reentrancy;
