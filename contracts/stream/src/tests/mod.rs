@@ -31,6 +31,7 @@ mod cancellation;
 mod creation;
 mod documentation;
 mod events;
+mod golden_encoding;
 mod proptest_escrow;
 mod proptest_topup_vesting;
 mod readme_examples;
