@@ -115,6 +115,65 @@ fn withdraw_many_pays_streams_in_order_with_one_transfer_per_stream() {
 }
 
 #[test]
+fn withdraw_many_pays_mixed_tokens_and_repeated_token_streams_in_order() {
+    let t = StreamTest::setup(3_000);
+    let second_issuer = Address::generate(&t.env);
+    let second_sac = t
+        .env
+        .register_stellar_asset_contract_v2(second_issuer);
+    let second_token_address = second_sac.address();
+    let second_token = token::TokenClient::new(&t.env, &second_token_address);
+    let second_token_admin = token::StellarAssetClient::new(&t.env, &second_token_address);
+    second_token_admin.mint(&t.sender, &900);
+    t.set_time(100);
+
+    let first_token_a = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+    );
+    let second_token_stream = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &second_token_address,
+        &900,
+        &100,
+        &1_100,
+        &100,
+    );
+    let first_token_b = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+    );
+
+    t.set_time(600);
+    let amounts = t.contract.withdraw_many(&soroban_sdk::vec![
+        &t.env,
+        first_token_a,
+        second_token_stream,
+        first_token_b
+    ]);
+
+    assert_eq!(amounts, soroban_sdk::vec![&t.env, 500, 450, 500]);
+    assert_eq!(t.token.balance(&t.recipient), 1_000);
+    assert_eq!(second_token.balance(&t.recipient), 450);
+    assert_eq!(t.token.balance(&t.contract.address), 1_000);
+    assert_eq!(second_token.balance(&t.contract.address), 450);
+    assert_eq!(t.contract.get_stream(&first_token_a).withdrawn, 500);
+    assert_eq!(t.contract.get_stream(&second_token_stream).withdrawn, 450);
+    assert_eq!(t.contract.get_stream(&first_token_b).withdrawn, 500);
+}
+
+#[test]
 fn withdraw_many_pays_duplicated_id_only_once() {
     let t = StreamTest::setup(3_000);
     t.set_time(100);
