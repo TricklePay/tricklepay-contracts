@@ -2,6 +2,7 @@
 
 use soroban_sdk::testutils::{Address as _, MockAuth, MockAuthInvoke};
 use soroban_sdk::{vec, Address, Event, IntoVal};
+use proptest::prelude::*;
 
 use crate::events::{RecipientTransferred, Withdrawn};
 use crate::{StreamError, StreamStatus};
@@ -574,4 +575,62 @@ fn withdraw_amount_after_transfer_pays_only_the_new_recipient() {
         }
         .to_xdr(&t.env, &t.contract.address),
     );
+}
+
+proptest! {
+    /// Issue #819 — transferring a recipient changes ownership only. Amount
+    /// views, status, and all other stream record fields remain unchanged,
+    /// including for cancelled and completed streams.
+    #[test]
+    fn recipient_transfer_preserves_amount_views_and_status(
+        total in 1i128..=10_000i128,
+        duration in 1u64..=1_000u64,
+        offset in 0u64..=999u64,
+        state in 0u8..=2u8,
+    ) {
+        prop_assume!(offset < duration);
+
+        let t = StreamTest::setup(total);
+        t.set_time(START);
+        let end = START + duration;
+        let id = t.contract.create_stream(
+            &t.sender,
+            &t.recipient,
+            &t.token_address,
+            &total,
+            &START,
+            &end,
+            &START,
+        );
+        let now = if state == 1 {
+            START + duration / 2
+        } else if state == 2 {
+            end
+        } else {
+            START + offset
+        };
+        t.set_time(now);
+
+        if state == 1 {
+            t.contract.cancel(&id);
+        }
+
+        let before = t.contract.get_stream(&id);
+        let vested_before = t.contract.vested(&id);
+        let withdrawable_before = t.contract.withdrawable(&id);
+        let locked_before = t.contract.locked(&id);
+        let status_before = t.contract.status(&id);
+        let new_recipient = Address::generate(&t.env);
+
+        t.contract.transfer_recipient(&id, &new_recipient);
+
+        let mut after = t.contract.get_stream(&id);
+        prop_assert_eq!(after.recipient, new_recipient);
+        after.recipient = before.recipient.clone();
+        prop_assert_eq!(after, before);
+        prop_assert_eq!(t.contract.vested(&id), vested_before);
+        prop_assert_eq!(t.contract.withdrawable(&id), withdrawable_before);
+        prop_assert_eq!(t.contract.locked(&id), locked_before);
+        prop_assert_eq!(t.contract.status(&id), status_before);
+    }
 }
