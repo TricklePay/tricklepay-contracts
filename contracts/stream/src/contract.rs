@@ -5,7 +5,7 @@ use crate::error::StreamError;
 use crate::events;
 use crate::status;
 use crate::storage;
-use crate::types::{Stream, StreamInput, StreamStatus};
+use crate::types::{Stream, StreamInput, StreamStatus, TopupPreview};
 use crate::vesting;
 
 #[contract]
@@ -404,6 +404,60 @@ impl StreamContract {
         Ok(amounts)
     }
 
+    /// Withdraw all available balances from `ids` to one destination.
+    /// Every distinct stream recipient authorizes once; all streams must use
+    /// the same token so the batch has one unambiguous settlement asset.
+    pub fn withdraw_many_to(
+        env: Env,
+        ids: Vec<u64>,
+        destination: Address,
+    ) -> Result<i128, StreamError> {
+        check_batch_size(&ids)?;
+        reject_contract_address(&env, &[&destination])?;
+        let now = env.ledger().timestamp();
+        let mut token: Option<Address> = None;
+        let mut authorized = Vec::new(&env);
+        let mut total = 0i128;
+        let mut payouts = Vec::new(&env);
+        for id in ids.iter() {
+            let stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
+            if let Some(expected) = token.as_ref() {
+                if expected != &stream.token {
+                    return Err(StreamError::TokenMismatch);
+                }
+            } else {
+                token = Some(stream.token.clone());
+            }
+            authorize_recipient_once(&mut authorized, &stream.recipient);
+            let amount = vesting::withdrawable_amount(stream.vested_amount(now), stream.withdrawn);
+            total = total
+                .checked_add(amount)
+                .ok_or(StreamError::AmountTooLarge)?;
+            payouts.push_back((id, amount));
+        }
+        if total == 0 {
+            return Err(StreamError::NothingToWithdraw);
+        }
+        let token = token.ok_or(StreamError::StreamNotFound)?;
+        for (id, amount) in payouts.iter() {
+            if amount == 0 {
+                continue;
+            }
+            let mut stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
+            stream.withdrawn += amount;
+            storage::set_stream(&env, id, &stream);
+            transfer(
+                &env,
+                &token,
+                &env.current_contract_address(),
+                &destination,
+                amount,
+            );
+            events::publish_withdrawn(&env, &stream.recipient, id, amount, &destination);
+        }
+        Ok(total)
+    }
+
     /// Transfers a requested amount up to the recipient's withdrawable balance.
     pub fn withdraw_amount(env: Env, id: u64, amount: i128) -> Result<i128, StreamError> {
         withdraw_with(&env, id, None, |available| {
@@ -535,6 +589,49 @@ impl StreamContract {
         );
 
         Ok(())
+    }
+
+    /// Add funds while preserving the existing rate by extending `end_time`.
+    pub fn topup_stream_extend(env: Env, id: u64, added_amount: i128) -> Result<u64, StreamError> {
+        let mut stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
+        stream.sender.require_auth();
+        let now = env.ledger().timestamp();
+        if stream.cancelled || now >= stream.end_time {
+            return Err(StreamError::TopupAfterCompletion);
+        }
+        let preview = topup_extension_preview(&stream, added_amount, now)?;
+        TokenClient::new(&env, &stream.token).transfer(
+            &stream.sender,
+            env.current_contract_address(),
+            &added_amount,
+        );
+        stream.total_amount = preview.new_total_amount;
+        stream.end_time = preview.new_end_time;
+        storage::set_stream(&env, id, &stream);
+        storage::extend_instance_ttl(&env);
+        events::publish_topped_up(
+            &env,
+            &stream.sender,
+            id,
+            added_amount,
+            preview.new_total_amount,
+            preview.new_end_time,
+        );
+        Ok(preview.new_end_time)
+    }
+
+    /// Preview an extending top-up without modifying storage or balances.
+    pub fn topup_preview(
+        env: Env,
+        id: u64,
+        added_amount: i128,
+    ) -> Result<TopupPreview, StreamError> {
+        let stream = storage::get_stream(&env, id).ok_or(StreamError::StreamNotFound)?;
+        let now = env.ledger().timestamp();
+        if stream.cancelled || now >= stream.end_time {
+            return Err(StreamError::TopupAfterCompletion);
+        }
+        topup_extension_preview(&stream, added_amount, now)
     }
 
     /// Cancel a stream and refund the unvested remainder to the sender.
@@ -930,6 +1027,49 @@ fn reject_contract_address(env: &Env, participants: &[&Address]) -> Result<(), S
 /// `select` receives the withdrawable balance and returns the amount to send,
 /// or the error to reject with. The payout goes to `destination`, or to the
 /// stream's recipient when it is `None`.
+fn topup_extension_preview(
+    stream: &Stream,
+    added_amount: i128,
+    now: u64,
+) -> Result<TopupPreview, StreamError> {
+    if added_amount <= 0 {
+        return Err(StreamError::InvalidAmount);
+    }
+    let new_total = stream
+        .total_amount
+        .checked_add(added_amount)
+        .ok_or(StreamError::AmountTooLarge)?;
+    if new_total > MAX_AMOUNT {
+        return Err(StreamError::AmountTooLarge);
+    }
+    let duration = stream.end_time - stream.start_time;
+    let numerator = new_total
+        .checked_mul(i128::from(duration))
+        .ok_or(StreamError::AmountTooLarge)?;
+    let rounded = numerator
+        .checked_add(stream.total_amount - 1)
+        .ok_or(StreamError::AmountTooLarge)?;
+    let new_duration =
+        u64::try_from(rounded / stream.total_amount).map_err(|_| StreamError::AmountTooLarge)?;
+    let new_end_time = stream
+        .start_time
+        .checked_add(new_duration)
+        .ok_or(StreamError::AmountTooLarge)?;
+    Ok(TopupPreview {
+        new_total_amount: new_total,
+        new_end_time,
+        rate_numerator: stream.total_amount,
+        rate_denominator: duration,
+        vested_amount: vesting::vested_amount(
+            new_total,
+            stream.start_time,
+            new_end_time,
+            stream.cliff_time,
+            now,
+        ),
+    })
+}
+
 fn withdraw_with(
     env: &Env,
     id: u64,
