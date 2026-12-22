@@ -1,7 +1,7 @@
 #![cfg(test)]
 
 use soroban_sdk::{
-    testutils::{Address as _, Ledger as _},
+    testutils::{Address as _, Events as _, Ledger as _},
     token, Address, Env,
 };
 
@@ -265,10 +265,8 @@ fn withdraw_many_after_topup_pays_updated_amounts_and_emits_events_in_order() {
         (body.topics.clone(), body.data.clone())
     };
     let contract_id = expected[0].contract_id.clone();
-    let published: std::vec::Vec<_> = t
-        .env
-        .events()
-        .all()
+    let event_log = t.env.events().all();
+    let published: std::vec::Vec<_> = event_log
         .events()
         .iter()
         .filter(|event| event.contract_id == contract_id)
@@ -1897,10 +1895,8 @@ fn withdraw_many_emits_one_withdrawn_event_per_paid_stream_in_order() {
         (body.topics.clone(), body.data.clone())
     };
     let contract_id = expected[0].contract_id.clone();
-    let published: std::vec::Vec<_> = t
-        .env
-        .events()
-        .all()
+    let event_log = t.env.events().all();
+    let published: std::vec::Vec<_> = event_log
         .events()
         .iter()
         .filter(|event| event.contract_id == contract_id)

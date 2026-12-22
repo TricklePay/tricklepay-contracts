@@ -22,6 +22,9 @@ This repository holds the `stream` contract and its test suite. The indexer and
 web client that build on it live in separate repositories; see
 [Related repositories](#related-repositories).
 
+Terminology used across this repository is defined in the
+[Streaming Terms Glossary](docs/GLOSSARY.md).
+
 Integrator-facing operational policies live in
 [docs/INTEGRATOR_OPERATIONS.md](docs/INTEGRATOR_OPERATIONS.md). That guide
 covers redeployment without upgradeability, interface stability, safe retry

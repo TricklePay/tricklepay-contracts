@@ -1,6 +1,7 @@
 #![cfg(test)]
 
 use soroban_sdk::{
+    testutils::Events as _,
     vec,
     xdr::{ScSymbol, ScVal, ScVec},
     Bytes, Event,

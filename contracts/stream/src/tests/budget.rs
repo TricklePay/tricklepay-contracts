@@ -10,6 +10,9 @@
 
 #![cfg(test)]
 
+extern crate std;
+use std::eprintln;
+
 use soroban_sdk::{testutils::Address as _, vec, Address, Bytes, Vec};
 
 use super::helpers::{StreamTest, END, START};
@@ -123,6 +126,10 @@ fn create_streams_batch_20_resource_budget_stays_within_ceiling() {
     let cpu = t.env.cost_estimate().budget().cpu_instruction_cost();
     let mem = t.env.cost_estimate().budget().memory_bytes_cost();
     let total_reads = res.disk_read_entries + res.memory_read_entries;
+    eprintln!(
+        "create_stream measured: cpu={cpu}, memory={mem}, read_entries={total_reads}, write_entries={}",
+        res.write_entries
+    );
 
     assert!(
         cpu <= CREATE_STREAMS_20_CPU_CEILING,
@@ -183,6 +190,10 @@ fn create_stream_resource_budget_stays_within_ceiling() {
     let cpu = t.env.cost_estimate().budget().cpu_instruction_cost();
     let mem = t.env.cost_estimate().budget().memory_bytes_cost();
     let total_reads = res.disk_read_entries + res.memory_read_entries;
+    eprintln!(
+        "create_stream measured: cpu={cpu}, memory={mem}, read_entries={total_reads}, write_entries={}",
+        res.write_entries
+    );
 
     assert!(
         cpu <= CREATE_STREAM_CPU_CEILING,

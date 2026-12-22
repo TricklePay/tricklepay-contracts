@@ -9,7 +9,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-tricklepay-stream = { path = "../contracts/stream" }
+soroban-sdk = { version = "=25.3.2", features = ["testutils"] }
+tricklepay-stream = { path = "../contracts/stream", features = ["testutils"] }
 
 # Prevent this from interfering with workspace
 [workspace]
@@ -24,5 +25,11 @@ doc = false
 [[bin]]
 name = "topup_withdraw"
 path = "fuzz_targets/topup_withdraw.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "create_streams"
+path = "fuzz_targets/create_streams.rs"
 test = false
 doc = false
