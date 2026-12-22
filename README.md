@@ -1247,6 +1247,37 @@ Indexers must update the current recipient mapping for `stream_id` after
 every `RecipientTransferred` event. The old recipient loses withdrawal
 authorization immediately, while the sender's cancellation rights are unchanged.
 
+### Stream id field names
+
+| Event                  | Stream id field |
+| ---------------------- | --------------- |
+| `Created`              | `id`            |
+| `Withdrawn`            | `id`            |
+| `Cancelled`            | `id`            |
+| `ToppedUp`             | `stream_id`     |
+| `RecipientTransferred` | `stream_id`     |
+
+The names differ because the events were added at different times. They are
+part of the contract ABI and are not renamed, since that would break indexers
+and generated clients. Always read the stream id by the field name listed above.
+
+Example decoder snippet:
+
+```js
+// The stream id is the same u64 value; only the field name differs.
+const STREAM_ID_FIELD = {
+  created: 'id',
+  withdrawn: 'id',
+  cancelled: 'id',
+  toppedup: 'stream_id',
+  recipienttransferred: 'stream_id',
+};
+
+function streamIdOf(eventName, data) {
+  return data[STREAM_ID_FIELD[eventName]];
+}
+```
+
 ### RPC getEvents filter examples
 
 The Soroban RPC `getEvents` method allows off-chain indexers and user interfaces
