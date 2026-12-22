@@ -118,9 +118,7 @@ fn withdraw_many_pays_streams_in_order_with_one_transfer_per_stream() {
 fn withdraw_many_pays_mixed_tokens_and_repeated_token_streams_in_order() {
     let t = StreamTest::setup(3_000);
     let second_issuer = Address::generate(&t.env);
-    let second_sac = t
-        .env
-        .register_stellar_asset_contract_v2(second_issuer);
+    let second_sac = t.env.register_stellar_asset_contract_v2(second_issuer);
     let second_token_address = second_sac.address();
     let second_token = token::TokenClient::new(&t.env, &second_token_address);
     let second_token_admin = token::StellarAssetClient::new(&t.env, &second_token_address);

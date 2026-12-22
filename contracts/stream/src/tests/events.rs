@@ -325,9 +325,7 @@ fn topped_up_event_topics_and_data_are_pinned() {
     assert_eq!(body.topics.len(), 2);
     assert_eq!(
         body.topics.get(0),
-        Some(&ScVal::Symbol(
-            ScSymbol::try_from("topped_up").unwrap()
-        ))
+        Some(&ScVal::Symbol(ScSymbol::try_from("topped_up").unwrap()))
     );
     assert_eq!(body.topics.get(1), Some(&ScVal::from(&t.sender)));
 
