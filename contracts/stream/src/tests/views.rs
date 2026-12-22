@@ -1071,3 +1071,28 @@ proptest! {
         }
     }
 }
+
+/// An empty id list is an empty result for `withdrawable_many`: no error.
+#[test]
+fn withdrawable_many_with_no_ids_returns_an_empty_result() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+
+    let amounts = t.contract.withdrawable_many(&Vec::<u64>::new(&t.env));
+
+    assert_eq!(amounts, Vec::<i128>::new(&t.env));
+}
+
+/// An empty id list is an error for `withdraw_many`: with no payout the call
+/// returns `NothingToWithdraw`, like any other batch that pays nothing.
+#[test]
+fn withdraw_many_with_no_ids_is_a_nothing_to_withdraw_error() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+    t.open_default_stream(1_000);
+
+    assert_eq!(
+        t.contract.try_withdraw_many(&Vec::<u64>::new(&t.env)),
+        Err(Ok(StreamError::NothingToWithdraw))
+    );
+}
