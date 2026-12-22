@@ -33,6 +33,8 @@ mod documentation;
 mod events;
 mod interface_types;
 mod golden_events;
+mod proptest_batch_creation;
+mod proptest_cancel_split;
 mod proptest_escrow;
 mod proptest_withdraw_many;
 mod readme_examples;
