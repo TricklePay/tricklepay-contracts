@@ -725,6 +725,10 @@ impl StreamContract {
 
     /// Returns withdrawable balances in request order, or `0` for unknown ids.
     ///
+    /// Unlike [`Self::withdrawable`], an unknown id is not an error; use
+    /// `get_streams` or `stream_exists` to tell it from a stream with nothing
+    /// to withdraw.
+    ///
     /// This read-only view accepts at most [`MAX_BATCH_SIZE`] ids and returns
     /// [`StreamError::BatchTooLarge`] when the limit is exceeded. It does not
     /// change storage or publish events.

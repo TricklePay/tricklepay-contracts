@@ -1197,3 +1197,22 @@ cancellations, or view calls.
   - `docs/DESIGN_BATCH_STREAM_CREATION.md`
   - `contracts/stream/src/contract.rs` (`create_streams`)
   - `contracts/stream/src/tests/batch_creation.rs`
+
+## ADR: `withdrawable_many` reports unknown ids as `0`
+
+- **Status**: Accepted
+- **Context**: `withdrawable(id)` returns `StreamNotFound` for an unknown id,
+  `get_streams` returns `None`, and `withdrawable_many` returns `0`. A caller
+  cannot tell an unknown stream from a stream with nothing to withdraw by using
+  `withdrawable_many` alone.
+- **Decision**: Keep `0` for unknown ids in `withdrawable_many`. The batch view
+  stays infallible per entry so one stale id does not fail a whole dashboard
+  query. Callers that need to distinguish the cases use `get_streams` or
+  `stream_exists`. The README and the function docs state this.
+- **Consequences**:
+  - No behavior or ABI change.
+  - The behavior is pinned by
+    `withdrawable_many_returns_zero_for_unknown_ids_while_withdrawable_errors`.
+- **Related references**:
+  - `contracts/stream/src/contract.rs` (`withdrawable_many`)
+  - `contracts/stream/src/tests/views.rs`

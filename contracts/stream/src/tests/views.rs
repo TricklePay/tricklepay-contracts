@@ -1096,3 +1096,18 @@ fn withdraw_many_with_no_ids_is_a_nothing_to_withdraw_error() {
         Err(Ok(StreamError::NothingToWithdraw))
     );
 }
+
+#[test]
+fn withdrawable_many_returns_zero_for_unknown_ids_while_withdrawable_errors() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+    let id = t.open_default_stream(400);
+
+    assert_eq!(
+        t.contract.try_withdrawable(&99),
+        Err(Ok(StreamError::StreamNotFound))
+    );
+    let amounts = t.contract.withdrawable_many(&vec![&t.env, 99, id]);
+    assert_eq!(amounts.get(0).unwrap(), 0);
+    assert_eq!(amounts.len(), 2);
+}

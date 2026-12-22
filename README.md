@@ -361,7 +361,9 @@ stream duration in seconds. Any division remainder is not included in this
 nominal per-second rate; the existing vesting calculation still distributes
 the full `total_amount` by `end_time`. A cancelled stream reports a rate of
 `0`. `withdrawable_many(ids)` returns amounts in the input order, uses `0` for
-unknown ids, and rejects more than `MAX_BATCH_SIZE` ids with
+unknown ids (unlike `withdrawable(id)`, which returns `StreamNotFound`; call
+`get_streams` or `stream_exists` to tell an unknown id from a stream with
+nothing to withdraw), and rejects more than `MAX_BATCH_SIZE` ids with
 `BatchTooLarge`. An empty id list is not an error: it returns an empty list.
 It is read-only and does not extend storage TTL.
 
