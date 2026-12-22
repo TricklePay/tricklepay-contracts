@@ -2,6 +2,7 @@
 
 use soroban_sdk::testutils::{Address as _, MockAuth, MockAuthInvoke};
 use soroban_sdk::{vec, Address, Event, IntoVal};
+use proptest::prelude::*;
 
 use crate::events::{RecipientTransferred, Withdrawn};
 use crate::{StreamError, StreamStatus};
@@ -531,4 +532,105 @@ fn sender_can_top_up_after_transfer_and_tokens_vest_to_the_new_recipient() {
     assert_eq!(t.token.balance(&new_recipient), 1_500);
     assert_eq!(t.token.balance(&t.recipient), 0);
     assert_eq!(t.token.balance(&t.contract.address), 0);
+}
+
+/// After a transfer only the new recipient can use `withdraw_amount`.
+#[test]
+fn withdraw_amount_after_transfer_pays_only_the_new_recipient() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(START);
+    let id = t.open_default_stream(1_000);
+    let new_recipient = Address::generate(&t.env);
+
+    t.set_time(MIDPOINT);
+    t.contract.transfer_recipient(&id, &new_recipient);
+
+    // The old recipient's authorization alone is rejected.
+    let old_invoke = MockAuthInvoke {
+        contract: &t.contract.address,
+        fn_name: "withdraw_amount",
+        args: vec![&t.env, id.into_val(&t.env), 200i128.into_val(&t.env)],
+        sub_invokes: &[],
+    };
+    t.env.set_auths(&[t.auth_entry(&t.recipient, &old_invoke)]);
+    assert!(t.contract.try_withdraw_amount(&id, &200).is_err());
+    assert_eq!(t.contract.get_stream(&id).withdrawn, 0);
+
+    // The new recipient can take a partial amount.
+    t.env.mock_all_auths();
+    assert_eq!(t.contract.withdraw_amount(&id, &200), 200);
+    assert_eq!(t.token.balance(&new_recipient), 200);
+    assert_eq!(t.token.balance(&t.recipient), 0);
+
+    // The remaining balance is what is still vested and unpaid.
+    assert_eq!(t.contract.get_stream(&id).withdrawn, 200);
+    assert_eq!(t.contract.withdrawable(&id), 300);
+
+    t.assert_latest_stream_event_topics(
+        Withdrawn {
+            recipient: new_recipient.clone(),
+            id,
+            amount: 200,
+            destination: new_recipient.clone(),
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    );
+}
+
+proptest! {
+    /// Issue #819 — transferring a recipient changes ownership only. Amount
+    /// views, status, and all other stream record fields remain unchanged,
+    /// including for cancelled and completed streams.
+    #[test]
+    fn recipient_transfer_preserves_amount_views_and_status(
+        total in 1i128..=10_000i128,
+        duration in 1u64..=1_000u64,
+        offset in 0u64..=999u64,
+        state in 0u8..=2u8,
+    ) {
+        prop_assume!(offset < duration);
+
+        let t = StreamTest::setup(total);
+        t.set_time(START);
+        let end = START + duration;
+        let id = t.contract.create_stream(
+            &t.sender,
+            &t.recipient,
+            &t.token_address,
+            &total,
+            &START,
+            &end,
+            &START,
+        );
+        let now = if state == 1 {
+            START + duration / 2
+        } else if state == 2 {
+            end
+        } else {
+            START + offset
+        };
+        t.set_time(now);
+
+        if state == 1 {
+            t.contract.cancel(&id);
+        }
+
+        let before = t.contract.get_stream(&id);
+        let vested_before = t.contract.vested(&id);
+        let withdrawable_before = t.contract.withdrawable(&id);
+        let locked_before = t.contract.locked(&id);
+        let status_before = t.contract.status(&id);
+        let new_recipient = Address::generate(&t.env);
+
+        t.contract.transfer_recipient(&id, &new_recipient);
+
+        let mut after = t.contract.get_stream(&id);
+        prop_assert_eq!(after.recipient, new_recipient);
+        after.recipient = before.recipient.clone();
+        prop_assert_eq!(after, before);
+        prop_assert_eq!(t.contract.vested(&id), vested_before);
+        prop_assert_eq!(t.contract.withdrawable(&id), withdrawable_before);
+        prop_assert_eq!(t.contract.locked(&id), locked_before);
+        prop_assert_eq!(t.contract.status(&id), status_before);
+    }
 }

@@ -284,3 +284,86 @@ fn token_reentrancy_during_create_streams_is_rejected_without_state() {
         .is_err());
     assert_eq!(stream.stream_count(), 0);
 }
+
+/// A token whose payouts can be switched off after the funding transfer, to
+/// model a transfer that panics in the middle of a batch.
+#[contract]
+struct BlockableToken;
+
+#[contractimpl]
+impl BlockableToken {
+    pub fn mint(env: Env, to: Address, amount: i128) {
+        let balance: i128 = env.storage().persistent().get(&to).unwrap_or(0);
+        env.storage().persistent().set(&to, &(balance + amount));
+    }
+
+    pub fn balance(env: Env, id: Address) -> i128 {
+        env.storage().persistent().get(&id).unwrap_or(0)
+    }
+
+    pub fn block(env: Env) {
+        env.storage()
+            .instance()
+            .set(&soroban_sdk::symbol_short!("blocked"), &true);
+    }
+
+    pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
+        from.require_auth();
+        let blocked: bool = env
+            .storage()
+            .instance()
+            .get(&soroban_sdk::symbol_short!("blocked"))
+            .unwrap_or(false);
+        if blocked {
+            panic!("transfer blocked");
+        }
+        let from_balance: i128 = env.storage().persistent().get(&from).unwrap_or(0);
+        assert!(from_balance >= amount, "insufficient balance");
+        env.storage()
+            .persistent()
+            .set(&from, &(from_balance - amount));
+        let to_balance: i128 = env.storage().persistent().get(&to).unwrap_or(0);
+        env.storage().persistent().set(&to, &(to_balance + amount));
+    }
+}
+
+/// A payout that panics on the second stream of a batch rolls back the whole
+/// call: the first stream keeps its old `withdrawn`, no tokens move and no
+/// event is published.
+#[test]
+fn withdraw_many_with_a_failing_payout_rolls_back_the_whole_batch() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+    let paid = t.open_default_stream(1_000);
+
+    let blockable = t.env.register(BlockableToken, ());
+    let blockable_client = BlockableTokenClient::new(&t.env, &blockable);
+    blockable_client.mint(&t.sender, &1_000);
+    let failing = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &blockable,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+    );
+    blockable_client.block();
+
+    t.set_time(600);
+    let paid_before = t.contract.get_stream(&paid);
+    let failing_before = t.contract.get_stream(&failing);
+
+    assert!(t
+        .contract
+        .try_withdraw_many(&soroban_sdk::vec![&t.env, paid, failing])
+        .is_err());
+
+    assert_eq!(t.contract.get_stream(&paid), paid_before);
+    assert_eq!(t.contract.get_stream(&failing), failing_before);
+    assert_eq!(t.token.balance(&t.recipient), 0);
+    assert_eq!(t.token.balance(&t.contract.address), 1_000);
+    assert_eq!(blockable_client.balance(&t.recipient), 0);
+    assert_eq!(blockable_client.balance(&t.contract.address), 1_000);
+    assert_eq!(t.event_publishers(), soroban_sdk::vec![&t.env]);
+}

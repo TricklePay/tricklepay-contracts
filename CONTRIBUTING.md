@@ -14,6 +14,10 @@ repository and should be kept short rather than duplicating the shared guide.
 > issue for a security vulnerability — follow the responsible disclosure process in
 > [SECURITY.md](SECURITY.md) instead.
 
+For documentation problems, use the
+[documentation issue template](.github/ISSUE_TEMPLATE/documentation.md) and
+include the affected file, the claim in question, and supporting evidence.
+
 ## Setup
 
 Prerequisites:

@@ -115,7 +115,15 @@ fn create_streams_emits_ordered_created_events_with_matching_recipients() {
         .create_streams(&t.sender, &t.token_address, &entries);
     assert_eq!(ids.get(0), Some(0));
     assert_eq!(ids.get(1), Some(1));
-    assert_eq!(t.event_publishers().get(0), Some(t.token_address.clone()));
+    assert_eq!(
+        t.event_publishers(),
+        vec![
+            &t.env,
+            t.token_address.clone(),
+            t.contract.address.clone(),
+            t.contract.address.clone(),
+        ]
+    );
 
     let published = t.env.events().all();
     let events = published.events();
@@ -155,6 +163,83 @@ fn create_streams_emits_ordered_created_events_with_matching_recipients() {
             .to_xdr(&t.env, &t.contract.address),
         )
     );
+}
+
+/// Batch funding is completed before the first `Created` event is published.
+#[test]
+fn create_streams_emits_created_after_the_funding_transfer() {
+    let t = StreamTest::setup(2);
+    t.set_time(START);
+    let entries = single(&t.env, entry(t.recipient.clone(), 2, START, END, START));
+
+    t.contract
+        .create_streams(&t.sender, &t.token_address, &entries);
+
+    assert_eq!(
+        t.event_publishers(),
+        vec![
+            &t.env,
+            t.token_address.clone(),
+            t.contract.address.clone(),
+        ]
+    );
+}
+
+/// Failed batch funding publishes neither token nor stream events.
+#[test]
+fn create_streams_with_failed_funding_publishes_no_events() {
+    let t = StreamTest::setup(1);
+    t.set_time(START);
+    let entries = single(&t.env, entry(t.recipient.clone(), 2, START, END, START));
+
+    assert!(t
+        .contract
+        .try_create_streams(&t.sender, &t.token_address, &entries)
+        .is_err());
+    assert!(t.event_publishers().is_empty());
+}
+
+/// Twenty payroll streams can be paid together after their end time.
+#[test]
+fn create_streams_batch_of_twenty_can_be_paid_withdraw_many() {
+    let t = StreamTest::setup(2_000);
+    t.set_time(START);
+
+    let mut recipients = Vec::new(&t.env);
+    let mut entries = Vec::new(&t.env);
+    for _ in 0..20 {
+        let recipient = Address::generate(&t.env);
+        recipients.push_back(recipient.clone());
+        entries.push_back(entry(recipient, 100, START, END, START));
+    }
+
+    let ids = t
+        .contract
+        .create_streams(&t.sender, &t.token_address, &entries);
+    assert_eq!(ids.len(), 20);
+    assert_eq!(t.token.balance(&t.contract.address), 2_000);
+
+    t.set_time(END);
+    let amounts = t.contract.withdraw_many(&ids);
+    assert_eq!(amounts.len(), 20);
+    for amount in amounts.iter() {
+        assert_eq!(amount, 100);
+    }
+
+    for recipient in recipients.iter() {
+        assert_eq!(t.token.balance(&recipient), 100);
+    }
+    assert_eq!(t.token.balance(&t.contract.address), 0);
+
+    let publishers = t.event_publishers();
+    assert_eq!(publishers.len(), 40);
+    for index in 0..20 {
+        assert_eq!(publishers.get(index * 2), Some(t.token_address.clone()));
+        assert_eq!(
+            publishers.get(index * 2 + 1),
+            Some(t.contract.address.clone())
+        );
+    }
 }
 
 /// The batch works at exactly `MAX_BATCH_SIZE` entries, allocating ids

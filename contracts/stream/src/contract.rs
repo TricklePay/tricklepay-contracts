@@ -330,7 +330,8 @@ impl StreamContract {
             storage::get_stream_readonly(&env, id).ok_or(StreamError::StreamNotFound)?;
         stream.recipient.require_auth();
 
-        if new_recipient == env.current_contract_address() || new_recipient == stream.recipient {
+        reject_contract_address(&env, &[&new_recipient])?;
+        if new_recipient == stream.recipient {
             return Err(StreamError::InvalidParticipant);
         }
 
@@ -463,9 +464,7 @@ impl StreamContract {
             if amount <= 0 {
                 return Err(StreamError::InvalidAmount);
             }
-            if destination == env.current_contract_address() {
-                return Err(StreamError::InvalidParticipant);
-            }
+            reject_contract_address(&env, &[&destination])?;
             if amount > available {
                 return Err(StreamError::InsufficientBalance);
             }
@@ -889,11 +888,8 @@ impl CreationFields<'_> {
         now: u64,
         participant_rules: ParticipantRules,
     ) -> Result<(), StreamError> {
-        let this = env.current_contract_address();
-        if self.sender == &this
-            || self.recipient == &this
-            || self.token == &this
-            || (participant_rules.reject_token_as_sender && self.token == self.sender)
+        reject_contract_address(env, &[self.sender, self.recipient, self.token])?;
+        if (participant_rules.reject_token_as_sender && self.token == self.sender)
             || (participant_rules.reject_recipient_as_sender && self.recipient == self.sender)
             || (participant_rules.reject_recipient_as_token && self.recipient == self.token)
         {
@@ -916,6 +912,17 @@ impl CreationFields<'_> {
         }
         Ok(())
     }
+}
+
+fn reject_contract_address(env: &Env, participants: &[&Address]) -> Result<(), StreamError> {
+    let contract_address = env.current_contract_address();
+    if participants
+        .iter()
+        .any(|participant| **participant == contract_address)
+    {
+        return Err(StreamError::InvalidParticipant);
+    }
+    Ok(())
 }
 
 /// Shared body of [`StreamContract::withdraw`],

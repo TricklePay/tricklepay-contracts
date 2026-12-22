@@ -751,3 +751,183 @@ fn withdrawable_many_batch_20_resource_budget_stays_within_ceiling() {
         "withdrawable_many is read-only and must never write ledger entries"
     );
 }
+
+const README: &str = include_str!("../../../../README.md");
+
+/// The README resource table against the ceilings in this module.
+///
+/// Rows marked `≤` state the ceiling itself and must equal it. Rows marked `~`
+/// state a measured figure and must stay within the ceiling.
+#[test]
+fn readme_resource_table_matches_the_budget_ceilings() {
+    // (README entry point, CPU, memory, read entries, write entries)
+    let ceilings: &[(&str, u64, u64, u32, Option<u32>)] = &[
+        (
+            "create_stream",
+            CREATE_STREAM_CPU_CEILING,
+            CREATE_STREAM_MEM_CEILING,
+            CREATE_STREAM_READ_ENTRIES_CEILING,
+            Some(CREATE_STREAM_WRITE_ENTRIES_CEILING),
+        ),
+        (
+            "create_streams (20 entries)",
+            CREATE_STREAMS_20_CPU_CEILING,
+            CREATE_STREAMS_20_MEM_CEILING,
+            CREATE_STREAMS_20_READ_ENTRIES_CEILING,
+            Some(CREATE_STREAMS_20_WRITE_ENTRIES_CEILING),
+        ),
+        (
+            "withdraw",
+            WITHDRAW_CPU_CEILING,
+            WITHDRAW_MEM_CEILING,
+            WITHDRAW_READ_ENTRIES_CEILING,
+            Some(WITHDRAW_WRITE_ENTRIES_CEILING),
+        ),
+        (
+            "withdraw_many (20 ids)",
+            WITHDRAW_MANY_20_CPU_CEILING,
+            WITHDRAW_MANY_20_MEM_CEILING,
+            WITHDRAW_MANY_20_READ_ENTRIES_CEILING,
+            Some(WITHDRAW_MANY_20_WRITE_ENTRIES_CEILING),
+        ),
+        (
+            "cancel",
+            CANCEL_CPU_CEILING,
+            CANCEL_MEM_CEILING,
+            CANCEL_READ_ENTRIES_CEILING,
+            Some(CANCEL_WRITE_ENTRIES_CEILING),
+        ),
+        (
+            "topup_stream",
+            TOPUP_STREAM_CPU_CEILING,
+            TOPUP_STREAM_MEM_CEILING,
+            TOPUP_STREAM_READ_ENTRIES_CEILING,
+            Some(TOPUP_STREAM_WRITE_ENTRIES_CEILING),
+        ),
+        (
+            "transfer_recipient",
+            TRANSFER_RECIPIENT_CPU_CEILING,
+            TRANSFER_RECIPIENT_MEM_CEILING,
+            TRANSFER_RECIPIENT_READ_ENTRIES_CEILING,
+            Some(TRANSFER_RECIPIENT_WRITE_ENTRIES_CEILING),
+        ),
+        (
+            "get_streams (1 id)",
+            GET_STREAMS_1_CPU_CEILING,
+            GET_STREAMS_1_MEM_CEILING,
+            GET_STREAMS_1_READ_ENTRIES_CEILING,
+            None,
+        ),
+        (
+            "get_streams (20 ids)",
+            GET_STREAMS_20_CPU_CEILING,
+            GET_STREAMS_20_MEM_CEILING,
+            GET_STREAMS_20_READ_ENTRIES_CEILING,
+            None,
+        ),
+        (
+            "cancel_preview",
+            CANCEL_PREVIEW_CPU_CEILING,
+            CANCEL_PREVIEW_MEM_CEILING,
+            CANCEL_PREVIEW_READ_ENTRIES_CEILING,
+            None,
+        ),
+        (
+            "withdrawable_many (20 ids)",
+            WITHDRAWABLE_MANY_20_CPU_CEILING,
+            WITHDRAWABLE_MANY_20_MEM_CEILING,
+            WITHDRAWABLE_MANY_20_READ_ENTRIES_CEILING,
+            None,
+        ),
+        (
+            "withdraw_to",
+            WITHDRAW_TO_CPU_CEILING,
+            WITHDRAW_TO_MEM_CEILING,
+            WITHDRAW_TO_READ_ENTRIES_CEILING,
+            Some(WITHDRAW_TO_WRITE_ENTRIES_CEILING),
+        ),
+        (
+            "vested_at (single)",
+            SINGLE_VIEW_CPU_CEILING,
+            SINGLE_VIEW_MEM_CEILING,
+            SINGLE_VIEW_READ_ENTRIES_CEILING,
+            None,
+        ),
+        (
+            "rate_per_second (single)",
+            SINGLE_VIEW_CPU_CEILING,
+            SINGLE_VIEW_MEM_CEILING,
+            SINGLE_VIEW_READ_ENTRIES_CEILING,
+            None,
+        ),
+        (
+            "remaining_time (single)",
+            SINGLE_VIEW_CPU_CEILING,
+            SINGLE_VIEW_MEM_CEILING,
+            SINGLE_VIEW_READ_ENTRIES_CEILING,
+            None,
+        ),
+    ];
+
+    // Parse a cell such as `~329,231`, `≤250,000` or `0*` into (is ceiling, value).
+    fn figure(cell: &str) -> (bool, u64) {
+        let is_ceiling = cell.starts_with('≤');
+        let digits: std::string::String = cell.chars().filter(char::is_ascii_digit).collect();
+        (
+            is_ceiling,
+            digits.parse().expect("README figure must be a number"),
+        )
+    }
+
+    let heading = README
+        .lines()
+        .position(|line| line == "### Measured resource usage")
+        .expect("README must contain '### Measured resource usage'");
+    let rows: std::vec::Vec<std::vec::Vec<&str>> = README
+        .lines()
+        .skip(heading)
+        .skip_while(|line| !line.starts_with("| Entry point"))
+        .skip(2)
+        .take_while(|line| line.starts_with('|'))
+        .map(|line| line.split('|').map(str::trim).collect())
+        .collect();
+
+    for &(name, cpu, mem, reads, writes) in ceilings {
+        let row = rows
+            .iter()
+            .find(|cells| cells[1].replace('`', "") == name)
+            .unwrap_or_else(|| panic!("README resource table has no row for `{name}`"));
+
+        let checks: [(&str, &str, u64); 3] = [
+            ("CPU instructions", row[2], cpu),
+            ("memory", row[3], mem),
+            ("read entries", row[4], u64::from(reads)),
+        ];
+        for (label, cell, ceiling) in checks {
+            let (is_ceiling, value) = figure(cell);
+            if is_ceiling {
+                assert_eq!(
+                    value, ceiling,
+                    "README {label} ceiling for `{name}` drifted from budget.rs"
+                );
+            } else {
+                assert!(
+                    value <= ceiling,
+                    "README {label} for `{name}` ({value}) exceeds the budget.rs ceiling {ceiling}"
+                );
+            }
+        }
+        if let Some(ceiling) = writes {
+            let (is_ceiling, value) = figure(row[5]);
+            let ceiling = u64::from(ceiling);
+            if is_ceiling {
+                assert_eq!(
+                    value, ceiling,
+                    "README write-entry ceiling for `{name}` drifted from budget.rs"
+                );
+            } else {
+                assert!(value <= ceiling, "README write entries for `{name}` ({value}) exceed the budget.rs ceiling {ceiling}");
+            }
+        }
+    }
+}
