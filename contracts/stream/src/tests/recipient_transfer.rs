@@ -39,6 +39,119 @@ fn transfer_moves_withdrawal_rights_to_the_new_recipient() {
     assert_eq!(t.token.balance(&t.recipient), 0);
 }
 
+/// A smart-wallet recipient approves a transfer, and its authorization invocation
+/// records the expected contract call.
+#[test]
+fn custom_account_recipient_can_authorize_transfer() {
+    use super::helpers::{CustomAccountContract, CustomAccountContractClient};
+
+    let t = StreamTest::setup(1_000);
+    t.set_time(START);
+    let custom_recipient = t.env.register(CustomAccountContract, ());
+    CustomAccountContractClient::new(&t.env, &custom_recipient).set_allowed(&true);
+    let id = t.contract.create_stream(
+        &t.sender,
+        &custom_recipient,
+        &t.token_address,
+        &1_000,
+        &START,
+        &END,
+        &START,
+    );
+    let new_recipient = Address::generate(&t.env);
+    let transfer = MockAuthInvoke {
+        contract: &t.contract.address,
+        fn_name: "transfer_recipient",
+        args: vec![
+            &t.env,
+            id.into_val(&t.env),
+            new_recipient.clone().into_val(&t.env),
+        ],
+        sub_invokes: &[],
+    };
+    t.env
+        .set_auths(&[t.auth_entry(&custom_recipient, &transfer)]);
+
+    t.contract.transfer_recipient(&id, &new_recipient);
+
+    assert_eq!(t.contract.get_stream(&id).recipient, new_recipient);
+    let expected_auth_entry = t.auth_entry(&custom_recipient, &transfer);
+    assert_eq!(
+        t.env.auths(),
+        [(
+            custom_recipient.clone(),
+            soroban_sdk::testutils::AuthorizedInvocation::from_xdr(
+                &t.env,
+                &expected_auth_entry.root_invocation,
+            ),
+        )],
+        "the current custom-account recipient must authorize this transfer call"
+    );
+    t.assert_latest_stream_event_topics(
+        RecipientTransferred {
+            old_recipient: custom_recipient,
+            new_recipient,
+            stream_id: id,
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    );
+}
+
+/// A smart-wallet recipient that denies a transfer leaves the stream and events unchanged.
+#[test]
+fn custom_account_recipient_denial_leaves_transfer_unchanged() {
+    use super::helpers::{CustomAccountContract, CustomAccountContractClient};
+
+    let t = StreamTest::setup(1_000);
+    t.set_time(START);
+    let custom_recipient = t.env.register(CustomAccountContract, ());
+    CustomAccountContractClient::new(&t.env, &custom_recipient).set_allowed(&false);
+    let id = t.contract.create_stream(
+        &t.sender,
+        &custom_recipient,
+        &t.token_address,
+        &1_000,
+        &START,
+        &END,
+        &START,
+    );
+    let new_recipient = Address::generate(&t.env);
+    let stream_before = t.contract.get_stream(&id);
+    let contract_balance_before = t.token.balance(&t.contract.address);
+    let transfer = MockAuthInvoke {
+        contract: &t.contract.address,
+        fn_name: "transfer_recipient",
+        args: vec![
+            &t.env,
+            id.into_val(&t.env),
+            new_recipient.clone().into_val(&t.env),
+        ],
+        sub_invokes: &[],
+    };
+    t.env
+        .set_auths(&[t.auth_entry(&custom_recipient, &transfer)]);
+
+    assert!(t
+        .contract
+        .try_transfer_recipient(&id, &new_recipient)
+        .is_err());
+
+    assert_eq!(t.contract.get_stream(&id), stream_before);
+    assert_eq!(
+        t.token.balance(&t.contract.address),
+        contract_balance_before
+    );
+    assert!(t.event_publishers().is_empty());
+    t.assert_no_stream_event_topics(
+        RecipientTransferred {
+            old_recipient: custom_recipient,
+            new_recipient,
+            stream_id: id,
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    );
+}
+
 /// Only the current recipient may transfer; the sender's authorization is not enough.
 #[test]
 fn sender_cannot_transfer_recipient_rights() {

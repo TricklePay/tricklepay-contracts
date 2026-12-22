@@ -8,7 +8,10 @@ use soroban_sdk::{
 use crate::events::Created;
 use crate::{StreamError, StreamInput, MAX_AMOUNT, MAX_BATCH_SIZE};
 
-use super::helpers::{FeeOnTransferToken, FeeOnTransferTokenClient, StreamTest, END, START};
+use super::helpers::{
+    FeeOnTransferToken, FeeOnTransferTokenClient, MockTokenWithDecimals,
+    MockTokenWithDecimalsClient, StreamTest, END, START,
+};
 
 fn entry(
     recipient: Address,
@@ -97,6 +100,85 @@ fn create_streams_stores_each_entry_and_moves_the_total_once() {
     assert_eq!(third_stream.start_time, 200);
     assert_eq!(third_stream.end_time, 700);
     assert_eq!(third_stream.created_at, START);
+}
+
+/// Batch creation preserves base-unit amounts for tokens with different decimals.
+#[test]
+fn create_streams_with_0_and_18_decimal_tokens_uses_base_units() {
+    let t = StreamTest::setup(0);
+    t.set_time(START);
+
+    let token_0_id = t.env.register(MockTokenWithDecimals, ());
+    let token_0 = MockTokenWithDecimalsClient::new(&t.env, &token_0_id);
+    token_0.initialize(&0);
+    assert_eq!(token_0.decimals(), 0);
+
+    let token_18_id = t.env.register(MockTokenWithDecimals, ());
+    let token_18 = MockTokenWithDecimalsClient::new(&t.env, &token_18_id);
+    token_18.initialize(&18);
+    assert_eq!(token_18.decimals(), 18);
+    token_0.reset_decimals_read();
+    token_18.reset_decimals_read();
+
+    let amounts_0 = [100_i128, 25_i128];
+    let total_0 = amounts_0.iter().sum::<i128>();
+    token_0.mint(&t.sender, &total_0);
+    let entries_0 = vec![
+        &t.env,
+        entry(t.recipient.clone(), amounts_0[0], START, END, START),
+        entry(Address::generate(&t.env), amounts_0[1], START, END, START),
+    ];
+    let ids_0 = t
+        .contract
+        .create_streams(&t.sender, &token_0_id, &entries_0);
+
+    let amounts_18 = [
+        1_000_000_000_000_000_000_i128,
+        4_000_000_000_000_000_000_i128,
+    ];
+    let total_18 = amounts_18.iter().sum::<i128>();
+    token_18.mint(&t.sender, &total_18);
+    let entries_18 = vec![
+        &t.env,
+        entry(t.recipient.clone(), amounts_18[0], START, END, START),
+        entry(Address::generate(&t.env), amounts_18[1], START, END, START),
+    ];
+    let ids_18 = t
+        .contract
+        .create_streams(&t.sender, &token_18_id, &entries_18);
+
+    assert_eq!(ids_0, vec![&t.env, 0, 1]);
+    assert_eq!(ids_18, vec![&t.env, 2, 3]);
+    for (index, amount) in amounts_0.iter().enumerate() {
+        let stream = t.contract.get_stream(&u64::try_from(index).unwrap());
+        assert_eq!(stream.token, token_0_id);
+        assert_eq!(stream.total_amount, *amount);
+    }
+    for (index, amount) in amounts_18.iter().enumerate() {
+        let stream = t.contract.get_stream(&(u64::try_from(index).unwrap() + 2));
+        assert_eq!(stream.token, token_18_id);
+        assert_eq!(stream.total_amount, *amount);
+    }
+    assert_eq!(token_0.balance(&t.sender), 0);
+    assert_eq!(token_0.balance(&t.contract.address), total_0);
+    assert_eq!(token_18.balance(&t.sender), 0);
+    assert_eq!(token_18.balance(&t.contract.address), total_18);
+    assert!(!token_0.decimals_were_read());
+    assert!(!token_18.decimals_were_read());
+
+    let over_ceiling = vec![
+        &t.env,
+        entry(t.recipient.clone(), MAX_AMOUNT, START, END, START),
+        entry(Address::generate(&t.env), 1, START, END, START),
+    ];
+    assert_eq!(
+        t.contract
+            .try_create_streams(&t.sender, &token_18_id, &over_ceiling),
+        Err(Ok(StreamError::AmountTooLarge))
+    );
+    assert_eq!(t.contract.stream_count(), 4);
+    assert_eq!(token_18.balance(&t.sender), 0);
+    assert_eq!(token_18.balance(&t.contract.address), total_18);
 }
 
 /// Batch creation preserves input id order and emits one recipient-indexed

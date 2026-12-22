@@ -203,6 +203,81 @@ fn withdraw_many_pays_duplicated_id_only_once() {
     );
 }
 
+/// A top-up raises the retroactively vested amount before both streams are
+/// withdrawn in a single batch.
+#[test]
+fn withdraw_many_after_topup_pays_updated_amounts_and_emits_events_in_order() {
+    use crate::events::Withdrawn;
+    use soroban_sdk::{vec, xdr, Event};
+
+    let t = StreamTest::setup(5_000);
+    t.set_time(100);
+    let first_recipient = Address::generate(&t.env);
+    let second_recipient = Address::generate(&t.env);
+    let first = t.contract.create_stream(
+        &t.sender,
+        &first_recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+    );
+    let second = t.contract.create_stream(
+        &t.sender,
+        &second_recipient,
+        &t.token_address,
+        &2_000,
+        &100,
+        &1_100,
+        &100,
+    );
+
+    t.set_time(600);
+    t.contract.topup_stream(&first, &1_000);
+    let amounts = t.contract.withdraw_many(&vec![&t.env, first, second]);
+
+    assert_eq!(amounts, vec![&t.env, 1_000, 1_000]);
+    assert_eq!(t.token.balance(&first_recipient), 1_000);
+    assert_eq!(t.token.balance(&second_recipient), 1_000);
+    assert_eq!(t.token.balance(&t.contract.address), 2_000);
+    assert_eq!(t.contract.get_stream(&first).withdrawn, 1_000);
+    assert_eq!(t.contract.get_stream(&second).withdrawn, 1_000);
+
+    let expected = [
+        Withdrawn {
+            recipient: first_recipient.clone(),
+            id: first,
+            amount: 1_000,
+            destination: first_recipient.clone(),
+        }
+        .to_xdr(&t.env, &t.contract.address),
+        Withdrawn {
+            recipient: second_recipient.clone(),
+            id: second,
+            amount: 1_000,
+            destination: second_recipient.clone(),
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    ];
+    let body = |event: &xdr::ContractEvent| {
+        let xdr::ContractEventBody::V0(body) = &event.body;
+        (body.topics.clone(), body.data.clone())
+    };
+    let contract_id = expected[0].contract_id.clone();
+    let published: std::vec::Vec<_> = t
+        .env
+        .events()
+        .all()
+        .events()
+        .iter()
+        .filter(|event| event.contract_id == contract_id)
+        .map(body)
+        .collect();
+    let expected: std::vec::Vec<_> = expected.iter().map(body).collect();
+    assert_eq!(published, expected);
+}
+
 #[test]
 fn withdraw_many_rejects_unknown_ids_atomically_and_requires_a_payout() {
     let t = StreamTest::setup(2_000);
