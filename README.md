@@ -188,7 +188,10 @@ sequenceDiagram
 
 #### Transfer recipient (`transfer_recipient`)
 
-`transfer_recipient(id, new_recipient)` changes who may withdraw the stream's vested balance. The current recipient must authorize the call. The vesting schedule, withdrawn amount, cancellation rights, and sender refund destination are unchanged, and no tokens move.
+`transfer_recipient(id, new_recipient)` changes who may withdraw the stream's vested balance. Only the stream's current recipient authorizes the call; the new recipient does not need to approve it. The new recipient gains withdrawal rights immediately, while the old recipient loses them. No tokens move, and the vesting schedule, `total_amount`, `withdrawn`, and the sender's cancellation rights and refund destination remain unchanged.
+
+- **Errors:** `StreamNotFound` if `id` does not exist (checked before authorization); an authorization failure if the current recipient does not authorize; `InvalidParticipant` if `new_recipient` is the stream contract itself or the current recipient. Transferring to the sender is allowed.
+- **Event:** A successful call emits `RecipientTransferred` with `old_recipient` and `new_recipient` as indexed topics and `stream_id` in the event data.
 
 ```mermaid
 sequenceDiagram

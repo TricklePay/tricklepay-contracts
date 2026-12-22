@@ -4,7 +4,9 @@ use soroban_sdk::testutils::{Address as _, MockAuth, MockAuthInvoke};
 use soroban_sdk::{vec, Address, Event, IntoVal};
 use proptest::prelude::*;
 
-use crate::events::{RecipientTransferred, Withdrawn};
+use crate::events::{Cancelled, RecipientTransferred, Withdrawn};
+use crate::storage::DataKey;
+use crate::vesting::Settlement;
 use crate::{StreamError, StreamStatus};
 
 use super::helpers::{StreamTest, END, MIDPOINT, START};
@@ -483,6 +485,72 @@ fn cancel_after_transfer_refunds_sender_and_only_new_recipient_can_claim_remaind
     assert_eq!(t.token.balance(&t.recipient), 125);
     assert_eq!(t.token.balance(&next), preview.recipient_remaining);
     assert_eq!(t.token.balance(&t.contract.address), 0);
+}
+
+#[test]
+fn cancel_preview_after_transfer_matches_cancel_and_is_read_only() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(START);
+    let id = t.open_default_stream(1_000);
+
+    t.set_time(MIDPOINT);
+    assert_eq!(t.contract.withdraw_amount(&id, &200), 200);
+    let new_recipient = Address::generate(&t.env);
+    t.set_time(700);
+    t.contract.transfer_recipient(&id, &new_recipient);
+
+    let stream_before = t.persistent_stream(&DataKey::Stream(id));
+    let ttl_before = t.stream_ttl(id);
+
+    let before_transfer_preview = t.contract.cancel_preview(&id, &MIDPOINT);
+    assert_eq!(
+        before_transfer_preview,
+        Settlement {
+            refund: 500,
+            recipient_remaining: 300,
+        }
+    );
+    assert_eq!(
+        t.persistent_stream(&DataKey::Stream(id)),
+        stream_before.clone()
+    );
+    assert_eq!(t.stream_ttl(id), ttl_before);
+    assert!(t.event_publishers().is_empty());
+
+    t.set_time(800);
+    let preview = t.contract.cancel_preview(&id, &800);
+    assert_eq!(
+        preview,
+        Settlement {
+            refund: 300,
+            recipient_remaining: 500,
+        }
+    );
+    assert_eq!(t.persistent_stream(&DataKey::Stream(id)), stream_before);
+    assert_eq!(t.stream_ttl(id), ttl_before);
+    assert!(t.event_publishers().is_empty());
+
+    let sender_balance_before = t.token.balance(&t.sender);
+    assert_eq!(t.contract.cancel(&id), preview.refund);
+    assert_eq!(
+        t.token.balance(&t.sender) - sender_balance_before,
+        preview.refund
+    );
+    t.assert_latest_stream_event_topics(
+        Cancelled {
+            sender: t.sender.clone(),
+            id,
+            recipient_amount: preview.recipient_remaining,
+            sender_refund: preview.refund,
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    );
+    let cancelled_stream = t.contract.get_stream(&id);
+    assert!(cancelled_stream.cancelled);
+    assert_eq!(cancelled_stream.recipient, new_recipient);
+    assert_eq!(cancelled_stream.total_amount, 700);
+    assert_eq!(cancelled_stream.withdrawn, 200);
+    assert_eq!(cancelled_stream.end_time, 800);
 }
 
 #[test]
