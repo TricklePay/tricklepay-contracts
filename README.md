@@ -115,7 +115,9 @@ A stream is defined by a total amount and a window of time:
   the returned amounts follow input order, zero-balance streams return `0`,
   and only the first occurrence of a duplicate id can pay. Batches accept up to
   20 ids. An unknown id fails the whole invocation, and a batch with no
-  positive payout, including an empty id list, returns `NothingToWithdraw`.
+  positive payout returns `NothingToWithdraw`. An empty id list returns
+  `EmptyBatch`, like `create_streams`; the read-only `get_streams` and
+  `withdrawable_many` views return an empty list instead.
 - **Cancel** stops a stream early. The recipient keeps everything vested up to
   that moment; the unvested remainder is refunded to the sender. A cancelled
   stream's vested balance stays claimable.
