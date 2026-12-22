@@ -1,6 +1,10 @@
 #![cfg(test)]
 
-use soroban_sdk::{vec, Bytes, Event};
+use soroban_sdk::{
+    vec,
+    xdr::{ScSymbol, ScVal, ScVec},
+    Bytes, Event,
+};
 
 use crate::events::{Cancelled, Created, ToppedUp, Withdrawn};
 
@@ -305,6 +309,39 @@ fn cancelled_event_topics_index_sender() {
     assert_eq!(t.token.balance(&t.sender), 500);
     assert_eq!(t.contract.status(&id), StreamStatus::Cancelled);
     assert_eq!(t.contract.get_stream(&id).total_amount, 500);
+}
+
+#[test]
+fn topped_up_event_topics_and_data_are_pinned() {
+    let t = StreamTest::setup(5_000);
+    t.set_time(100);
+    let id = t.open_default_stream(1_000);
+
+    t.contract.topup_stream(&id, &500);
+
+    let latest = t.env.events().all().events().last().unwrap().clone();
+    let soroban_sdk::xdr::ContractEventBody::V0(body) = &latest.body;
+
+    assert_eq!(body.topics.len(), 2);
+    assert_eq!(
+        body.topics.get(0),
+        Some(&ScVal::Symbol(
+            ScSymbol::try_from("topped_up").unwrap()
+        ))
+    );
+    assert_eq!(body.topics.get(1), Some(&ScVal::from(&t.sender)));
+
+    let data = ScVal::Vec(Some(ScVec(
+        [
+            ScVal::from(id),
+            ScVal::from(500i128),
+            ScVal::from(1_500i128),
+            ScVal::from(1_100u64),
+        ]
+        .try_into()
+        .unwrap(),
+    )));
+    assert_eq!(body.data, data);
 }
 
 /// Issue #361 — each lifecycle event carries the address that acted on the

@@ -1024,4 +1024,50 @@ proptest! {
             late
         );
     }
+
+    /// Issue #818 — within an active schedule, remaining time and elapsed time
+    /// partition the stream duration. Cover values near u64::MAX as well as
+    /// ordinary schedules.
+    #[test]
+    fn remaining_time_plus_elapsed_time_equals_duration(
+        start in prop_oneof![Just(0u64), Just(u64::MAX - 100_000), Just(u64::MAX), 0u64..=u64::MAX],
+        duration in 1u64..=100_000u64,
+        offset in 0u64..=100_000u64,
+    ) {
+        prop_assume!(duration <= u64::MAX - start);
+        prop_assume!(offset <= duration);
+
+        let end = start + duration;
+        let now = start + offset;
+
+        let t = StreamTest::setup(1_000);
+        t.set_time(0);
+        let id = t.contract.create_stream(
+            &t.sender,
+            &t.recipient,
+            &t.token_address,
+            &1_000,
+            &start,
+            &end,
+            &start,
+        );
+
+        t.set_time(now);
+        let remaining = t.contract.remaining_time(&id);
+        let elapsed = now - start;
+        prop_assert_eq!(remaining + elapsed, duration);
+
+        t.set_time(end);
+        prop_assert_eq!(t.contract.remaining_time(&id), 0);
+        if end < u64::MAX {
+            t.set_time(end + 1);
+            prop_assert_eq!(t.contract.remaining_time(&id), 0);
+        }
+
+        if now < end {
+            t.set_time(now);
+            t.contract.cancel(&id);
+            prop_assert_eq!(t.contract.remaining_time(&id), 0);
+        }
+    }
 }
