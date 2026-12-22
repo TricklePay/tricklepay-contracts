@@ -26,3 +26,9 @@ name = "topup_withdraw"
 path = "fuzz_targets/topup_withdraw.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "cancel_preview"
+path = "fuzz_targets/cancel_preview.rs"
+test = false
+doc = false
