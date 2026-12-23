@@ -97,10 +97,13 @@ Recommended flow after a failed submission:
    change did not already happen.
 
 For `create_stream`, verify whether a `Created` event exists for the sender,
-recipient, token, amount, and schedule before resubmitting. For `withdraw` or
-`withdraw_amount`, re-read `withdrawable` and the stream's `withdrawn` value
-before deciding whether there is still anything to claim. For `cancel`, read
-`status` and the `Cancelled` event before trying again.
+recipient, token, amount, and schedule before resubmitting. For
+`create_stream_with_reference`, also match the supplied reference bytes in the
+`Created` event. References are not unique and must not be treated as
+idempotency keys. For `withdraw` or `withdraw_amount`, re-read `withdrawable`
+and the stream's `withdrawn` value before deciding whether there is still
+anything to claim. For `cancel`, read `status` and the `Cancelled` event before
+trying again.
 For `transfer_recipient`, re-read `get_stream(id).recipient` and look for the
 corresponding `RecipientTransferred` event before resubmitting. A successful
 retry must not assume the original recipient is still current.
@@ -356,6 +359,33 @@ Recomputing these values client-side costs virtually nothing, allows smooth real
 
 **Ledger time lags wall clock time.** Ledger timestamps advance when ledgers close (roughly every five seconds, and possibly later during network stalls), so they do not track `Date.now()` or a local system clock. A dashboard that compares `end_time` or `created_at` with wall-clock time can show a countdown or age that disagrees with the contract. Read the latest ledger close time from RPC for calculations, or call `remaining_time` and the stream views directly, and resync whenever a new ledger is observed. The contract-side behavior is covered by [`remaining_time_uses_ledger_time_and_returns_zero_when_complete_or_cancelled`](../contracts/stream/src/tests/views.rs) and [`stream_created_at_current_ledger_time_vests_from_zero`](../contracts/stream/src/tests/creation.rs).
 
+## Single Stream Creation with a Reference
+
+`create_stream_with_reference(sender, recipient, token, total_amount, start_time,
+end_time, cliff_time, reference)` opens one stream and returns its id. It
+requires the sender's authorization and applies the same participant, amount,
+and schedule validation and token transfer as `create_stream`. See the
+[README entry-point example](../README.md#2-create_stream_with_reference) and
+the [Created event fields](../README.md#created).
+
+- **Limits:** `reference` may contain at most `MAX_REFERENCE_LENGTH` (64) bytes.
+  The bound is in bytes, not characters. An empty reference is allowed; the
+  remaining creation limits are the same as `create_stream`.
+- **Reference advice:** Store a stable, non-sensitive application identifier,
+  such as an invoice or payroll-item id. The reference is public on-chain data
+  and appears in the stream record and `Created` event. UTF-8 is convenient for
+  text identifiers but is not required or normalized.
+- **Errors:** After sender authorization, more than 64 bytes returns
+  `ReferenceTooLong` (code 16) before storage or token changes. Other
+  validation and token-transfer errors are the same as `create_stream`; see
+  the [README error code reference](../README.md#error-code-reference). Decode
+  failures using the contract address in diagnostic events, as described in
+  [Recommended client flow](#recommended-client-flow).
+- **Simulation:** Simulate the exact invocation before signing and submitting
+  it. Use simulation diagnostics to distinguish stream validation errors from
+  token-transfer errors. A successful simulation does not reserve a stream id
+  or guarantee the later transaction will succeed.
+
 ## Batch Stream Creation Guidance
 
 `create_streams(sender, token, entries)` opens between 1 and 20 streams for one sender and token in a single atomic call. Each `StreamInput` supplies its own recipient, amount, and schedule, and the call returns a `Vec<u64>` of new stream ids in the same order as `entries`.
@@ -405,6 +435,24 @@ Calling `topup_stream(id, added_amount)` increases `stream.total_amount` on-chai
 - **One unknown ID fails the entire call:** Unlike `get_streams` (which returns `None` for missing IDs), `withdraw_many` is atomic — if any ID in `ids` does not exist, the whole call fails with `StreamError::StreamNotFound` and no transfers or state updates occur.
 - **Authorization & zero-payout streams:** Every distinct `recipient` across `ids` must authorize the call. Streams in the batch with `0` withdrawable balance are skipped (recording `0` in their output slot and emitting no `Withdrawn` event); if no stream in the batch pays out a positive amount, the whole call fails with `StreamError::NothingToWithdraw`.
 - **Events:** Emits **one `Withdrawn` event per paid stream** (each with `destination == stream.recipient`), paired with one token transfer per paid stream.
+
+### Batch Withdrawable Reads (`withdrawable_many`)
+
+`withdrawable_many(ids)` returns the current withdrawable amount for each id
+in input order. See its row in the
+[README read-only view table](../README.md#read-only-view-functions).
+
+- **Limits:** At most `MAX_BATCH_SIZE` (20) ids are accepted.
+- **Results and errors:** Unknown or archived ids return `0`; an empty list
+  returns an empty vector. More than 20 ids returns `BatchTooLarge` (code 14).
+  This view requires no participant authorization and does not move tokens,
+  write storage, extend stream TTL, or publish events. See the
+  [README error code reference](../README.md#error-code-reference).
+- **Simulation:** Invoke it through RPC simulation as a read-only query; do not
+  submit it as a transaction. Its result reflects the ledger timestamp used
+  for that simulation, so re-query before relying on it for a later
+  withdrawal. A positive result is a preview, not a guarantee that a
+  subsequent withdrawal will succeed.
 
 ## Storage TTL and Archived Entries
 
