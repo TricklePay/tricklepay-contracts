@@ -3,7 +3,7 @@
 use soroban_sdk::{
     testutils::Events as _,
     vec,
-    xdr::{ScSymbol, ScVal, ScVec},
+    xdr::{ScSymbol, ScVal},
     Bytes, Event,
 };
 
