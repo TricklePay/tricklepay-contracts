@@ -26,6 +26,8 @@ ignore = [
   "RUSTSEC-2026-0580",
   "RUSTSEC-2026-0581",
   "RUSTSEC-2026-0582",
+  # Test-host only: serde_json map-key deserialization in boolean-key maps.
+  "RUSTSEC-2026-0659",
 ]
 # RUSTSEC-2024-0388: `derivative` 2.2.0 unmaintained (via ark-* -> soroban-env-host)
 # RUSTSEC-2024-0436: `paste` 1.0.15 unmaintained (via ark-ff/wasmi_core -> soroban-env-host)

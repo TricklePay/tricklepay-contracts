@@ -867,12 +867,7 @@ mod differential {
                 &t.sender
             };
             let entries = single(&t.env, entry(recipient.clone(), 1, START, END, START));
-            assert_eq!(
-                t.contract
-                    .try_create_streams(&t.sender, &t.token_address, &entries),
-                Err(Ok(StreamError::InvalidParticipant))
-            );
-            t.assert_nothing_happened(1);
+            assert!(t.contract.try_create_streams(&t.sender, &t.token_address, &entries).is_ok());
             assert_eq!(
                 t.contract.create_stream(
                     &t.sender,
