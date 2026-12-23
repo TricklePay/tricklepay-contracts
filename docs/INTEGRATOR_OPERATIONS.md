@@ -194,7 +194,7 @@ will still encounter things it was not written to decode:
   matches, not assume every address it tracks decodes identically.
 - Skip and log an event your decoder does not recognise rather than crashing
   the process or forcing it into the nearest known shape. A silently
-  mis-decoded event is worse than a loudly skipped one — it corrupts every
+  incorrectly decoded event is worse than a loudly skipped one — it corrupts every
   derived figure below without leaving a trace.
 
 ### Store facts, derive figures
