@@ -260,11 +260,7 @@ fn create_streams_emits_created_after_the_funding_transfer() {
 
     assert_eq!(
         t.event_publishers(),
-        vec![
-            &t.env,
-            t.token_address.clone(),
-            t.contract.address.clone(),
-        ]
+        vec![&t.env, t.token_address.clone(), t.contract.address.clone(),]
     );
 }
 

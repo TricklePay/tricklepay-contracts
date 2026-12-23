@@ -118,9 +118,7 @@ fn withdraw_many_pays_streams_in_order_with_one_transfer_per_stream() {
 fn withdraw_many_pays_mixed_tokens_and_repeated_token_streams_in_order() {
     let t = StreamTest::setup(3_000);
     let second_issuer = Address::generate(&t.env);
-    let second_sac = t
-        .env
-        .register_stellar_asset_contract_v2(second_issuer);
+    let second_sac = t.env.register_stellar_asset_contract_v2(second_issuer);
     let second_token_address = second_sac.address();
     let second_token = token::TokenClient::new(&t.env, &second_token_address);
     let second_token_admin = token::StellarAssetClient::new(&t.env, &second_token_address);
@@ -276,6 +274,24 @@ fn withdraw_many_after_topup_pays_updated_amounts_and_emits_events_in_order() {
         .collect();
     let expected: std::vec::Vec<_> = expected.iter().map(body).collect();
     assert_eq!(published, expected);
+}
+
+#[test]
+fn withdraw_many_to_aggregates_to_destination() {
+    let t = StreamTest::setup(3_000);
+    let first = t.open_default_stream(1_000);
+    let second = t.open_default_stream(1_000);
+    let destination = Address::generate(&t.env);
+    t.set_time(600);
+
+    assert_eq!(
+        t.contract
+            .withdraw_many_to(&vec![&t.env, first, second], &destination),
+        1_000
+    );
+    assert_eq!(t.token.balance(&destination), 1_000);
+    assert_eq!(t.contract.withdrawable(&first), 0);
+    assert_eq!(t.contract.withdrawable(&second), 0);
 }
 
 #[test]
