@@ -1,15 +1,65 @@
 #![cfg(test)]
 
 use proptest::prelude::*;
-use soroban_sdk::testutils::Events as _;
-use soroban_sdk::{Event, Vec};
+use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _};
+use soroban_sdk::{Address, Env, Event, Vec};
 
+use crate::contract::{StreamContract, StreamContractClient};
 use crate::events::{Cancelled, Created, ToppedUp};
 use crate::storage::{BUMP_THRESHOLD, ENTRY_TTL};
 use crate::vesting::Settlement;
 use crate::{StreamError, StreamStatus, MAX_AMOUNT};
 
-use super::helpers::StreamTest;
+use super::helpers::{FeeOnTransferToken, FeeOnTransferTokenClient, StreamTest};
+
+#[test]
+fn cancel_with_fee_on_transfer_token_reports_nominal_refund_but_sender_receives_less() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register(StreamContract, ());
+    let contract = StreamContractClient::new(&env, &contract_id);
+    let token_id = env.register(FeeOnTransferToken, ());
+    let token = FeeOnTransferTokenClient::new(&env, &token_id);
+    let sender = Address::generate(&env);
+    let recipient = Address::generate(&env);
+    let fee_collector = Address::generate(&env);
+    token.initialize(&1_000, &Some(fee_collector.clone()));
+    token.mint(&sender, &1_000);
+    env.ledger().set_timestamp(100);
+
+    let id = contract.create_stream(&sender, &recipient, &token_id, &1_000, &100, &1_100, &100);
+    assert_eq!(token.balance(&contract_id), 900);
+    assert_eq!(token.balance(&fee_collector), 100);
+
+    env.ledger().set_timestamp(600);
+    assert_eq!(contract.cancel(&id), 500);
+
+    let events = env.events().all().events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events.last().cloned(),
+        Some(
+            Cancelled {
+                sender: sender.clone(),
+                id,
+                recipient_amount: 500,
+                sender_refund: 500,
+            }
+            .to_xdr(&env, &contract_id),
+        )
+    );
+
+    let stream = contract.get_stream(&id);
+    assert!(stream.cancelled);
+    assert_eq!(stream.total_amount, 500);
+    assert_eq!(stream.withdrawn, 0);
+    assert_eq!(stream.end_time, 600);
+    assert_eq!(token.balance(&sender), 450);
+    assert_eq!(token.balance(&recipient), 0);
+    assert_eq!(token.balance(&contract_id), 400);
+    assert_eq!(token.balance(&fee_collector), 150);
+}
 
 #[test]
 fn cancel_preview_matches_cancel_without_writing_or_publishing() {

@@ -103,6 +103,85 @@ fn create_streams_stores_each_entry_and_moves_the_total_once() {
     assert_eq!(third_stream.created_at, START);
 }
 
+/// Batch creation preserves base-unit amounts for tokens with different decimals.
+#[test]
+fn create_streams_with_0_and_18_decimal_tokens_uses_base_units() {
+    let t = StreamTest::setup(0);
+    t.set_time(START);
+
+    let token_0_id = t.env.register(MockTokenWithDecimals, ());
+    let token_0 = MockTokenWithDecimalsClient::new(&t.env, &token_0_id);
+    token_0.initialize(&0);
+    assert_eq!(token_0.decimals(), 0);
+
+    let token_18_id = t.env.register(MockTokenWithDecimals, ());
+    let token_18 = MockTokenWithDecimalsClient::new(&t.env, &token_18_id);
+    token_18.initialize(&18);
+    assert_eq!(token_18.decimals(), 18);
+    token_0.reset_decimals_read();
+    token_18.reset_decimals_read();
+
+    let amounts_0 = [100_i128, 25_i128];
+    let total_0 = amounts_0.iter().sum::<i128>();
+    token_0.mint(&t.sender, &total_0);
+    let entries_0 = vec![
+        &t.env,
+        entry(t.recipient.clone(), amounts_0[0], START, END, START),
+        entry(Address::generate(&t.env), amounts_0[1], START, END, START),
+    ];
+    let ids_0 = t
+        .contract
+        .create_streams(&t.sender, &token_0_id, &entries_0);
+
+    let amounts_18 = [
+        1_000_000_000_000_000_000_i128,
+        4_000_000_000_000_000_000_i128,
+    ];
+    let total_18 = amounts_18.iter().sum::<i128>();
+    token_18.mint(&t.sender, &total_18);
+    let entries_18 = vec![
+        &t.env,
+        entry(t.recipient.clone(), amounts_18[0], START, END, START),
+        entry(Address::generate(&t.env), amounts_18[1], START, END, START),
+    ];
+    let ids_18 = t
+        .contract
+        .create_streams(&t.sender, &token_18_id, &entries_18);
+
+    assert_eq!(ids_0, vec![&t.env, 0, 1]);
+    assert_eq!(ids_18, vec![&t.env, 2, 3]);
+    for (index, amount) in amounts_0.iter().enumerate() {
+        let stream = t.contract.get_stream(&u64::try_from(index).unwrap());
+        assert_eq!(stream.token, token_0_id);
+        assert_eq!(stream.total_amount, *amount);
+    }
+    for (index, amount) in amounts_18.iter().enumerate() {
+        let stream = t.contract.get_stream(&(u64::try_from(index).unwrap() + 2));
+        assert_eq!(stream.token, token_18_id);
+        assert_eq!(stream.total_amount, *amount);
+    }
+    assert_eq!(token_0.balance(&t.sender), 0);
+    assert_eq!(token_0.balance(&t.contract.address), total_0);
+    assert_eq!(token_18.balance(&t.sender), 0);
+    assert_eq!(token_18.balance(&t.contract.address), total_18);
+    assert!(!token_0.decimals_were_read());
+    assert!(!token_18.decimals_were_read());
+
+    let over_ceiling = vec![
+        &t.env,
+        entry(t.recipient.clone(), MAX_AMOUNT, START, END, START),
+        entry(Address::generate(&t.env), 1, START, END, START),
+    ];
+    assert_eq!(
+        t.contract
+            .try_create_streams(&t.sender, &token_18_id, &over_ceiling),
+        Err(Ok(StreamError::AmountTooLarge))
+    );
+    assert_eq!(t.contract.stream_count(), 4);
+    assert_eq!(token_18.balance(&t.sender), 0);
+    assert_eq!(token_18.balance(&t.contract.address), total_18);
+}
+
 /// Batch creation preserves input id order and emits one recipient-indexed
 /// Created event per entry after the single funding transfer.
 #[test]
@@ -119,7 +198,15 @@ fn create_streams_emits_ordered_created_events_with_matching_recipients() {
         .create_streams(&t.sender, &t.token_address, &entries);
     assert_eq!(ids.get(0), Some(0));
     assert_eq!(ids.get(1), Some(1));
-    assert_eq!(t.event_publishers().get(0), Some(t.token_address.clone()));
+    assert_eq!(
+        t.event_publishers(),
+        vec![
+            &t.env,
+            t.token_address.clone(),
+            t.contract.address.clone(),
+            t.contract.address.clone(),
+        ]
+    );
 
     let published = t.env.events().all();
     let events = published.events();
@@ -159,6 +246,83 @@ fn create_streams_emits_ordered_created_events_with_matching_recipients() {
             .to_xdr(&t.env, &t.contract.address),
         )
     );
+}
+
+/// Batch funding is completed before the first `Created` event is published.
+#[test]
+fn create_streams_emits_created_after_the_funding_transfer() {
+    let t = StreamTest::setup(2);
+    t.set_time(START);
+    let entries = single(&t.env, entry(t.recipient.clone(), 2, START, END, START));
+
+    t.contract
+        .create_streams(&t.sender, &t.token_address, &entries);
+
+    assert_eq!(
+        t.event_publishers(),
+        vec![
+            &t.env,
+            t.token_address.clone(),
+            t.contract.address.clone(),
+        ]
+    );
+}
+
+/// Failed batch funding publishes neither token nor stream events.
+#[test]
+fn create_streams_with_failed_funding_publishes_no_events() {
+    let t = StreamTest::setup(1);
+    t.set_time(START);
+    let entries = single(&t.env, entry(t.recipient.clone(), 2, START, END, START));
+
+    assert!(t
+        .contract
+        .try_create_streams(&t.sender, &t.token_address, &entries)
+        .is_err());
+    assert!(t.event_publishers().is_empty());
+}
+
+/// Twenty payroll streams can be paid together after their end time.
+#[test]
+fn create_streams_batch_of_twenty_can_be_paid_withdraw_many() {
+    let t = StreamTest::setup(2_000);
+    t.set_time(START);
+
+    let mut recipients = Vec::new(&t.env);
+    let mut entries = Vec::new(&t.env);
+    for _ in 0..20 {
+        let recipient = Address::generate(&t.env);
+        recipients.push_back(recipient.clone());
+        entries.push_back(entry(recipient, 100, START, END, START));
+    }
+
+    let ids = t
+        .contract
+        .create_streams(&t.sender, &t.token_address, &entries);
+    assert_eq!(ids.len(), 20);
+    assert_eq!(t.token.balance(&t.contract.address), 2_000);
+
+    t.set_time(END);
+    let amounts = t.contract.withdraw_many(&ids);
+    assert_eq!(amounts.len(), 20);
+    for amount in amounts.iter() {
+        assert_eq!(amount, 100);
+    }
+
+    for recipient in recipients.iter() {
+        assert_eq!(t.token.balance(&recipient), 100);
+    }
+    assert_eq!(t.token.balance(&t.contract.address), 0);
+
+    let publishers = t.event_publishers();
+    assert_eq!(publishers.len(), 40);
+    for index in 0..20 {
+        assert_eq!(publishers.get(index * 2), Some(t.token_address.clone()));
+        assert_eq!(
+            publishers.get(index * 2 + 1),
+            Some(t.contract.address.clone())
+        );
+    }
 }
 
 /// The batch works at exactly `MAX_BATCH_SIZE` entries, allocating ids
@@ -508,6 +672,38 @@ fn create_streams_rejects_a_combined_amount_above_max() {
         .try_create_streams(&t.sender, &t.token_address, &entries);
 
     assert_eq!(result, Err(Ok(StreamError::AmountTooLarge)));
+    t.assert_nothing_happened(1);
+}
+
+/// Every entry is validated before the combined amount, so an entry error wins
+/// even when earlier valid entries would push the total above `MAX_AMOUNT`.
+#[test]
+fn create_streams_reports_entry_errors_before_combined_amount() {
+    let t = StreamTest::setup(1);
+    t.set_time(START);
+
+    let mut entries = Vec::new(&t.env);
+    entries.push_back(entry(
+        Address::generate(&t.env),
+        MAX_AMOUNT,
+        START,
+        END,
+        START,
+    ));
+    entries.push_back(entry(
+        Address::generate(&t.env),
+        MAX_AMOUNT,
+        START,
+        END,
+        START,
+    ));
+    entries.push_back(entry(Address::generate(&t.env), 0, START, END, START));
+
+    let result = t
+        .contract
+        .try_create_streams(&t.sender, &t.token_address, &entries);
+
+    assert_eq!(result, Err(Ok(StreamError::InvalidAmount)));
     t.assert_nothing_happened(1);
 }
 

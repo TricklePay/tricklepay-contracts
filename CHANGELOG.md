@@ -68,8 +68,9 @@ contract.
   point. A batch contains between 1 and `MAX_BATCH_SIZE` (20) `StreamInput`
   entries sharing one sender and token, moves the combined total in one token
   transfer, returns ids in input order, and emits one `Created` event per
-  stream. Empty batches return `EmptyBatch` (code 15), and larger batches return
-  `BatchTooLarge` (code 14).
+  stream; no separate batch summary event is emitted, so indexers can group a
+  batch by transaction hash. Empty batches return `EmptyBatch` (code 15), and
+  larger batches return `BatchTooLarge` (code 14).
 - **ABI:** Added `StreamError::EmptyBatch`, error code `15`, returned when
   `create_streams` is called with no entries. No state or tokens change.
 - **non-ABI:** Accepted `docs/DESIGN_BATCH_STREAM_CREATION.md`, recording the
@@ -106,6 +107,16 @@ contract.
 - **non-ABI:** Added a Mermaid state transition diagram for `StreamStatus` to the README, distinguishing time-driven vs transaction-driven triggers.
 - **non-ABI:** Documented the storage TTL extension split between individual stream views and read-only views (`get_streams`, `cancel_preview`) across storage docs, the threat model, and the README, with a test pinning `get_streams` against TTL decay.
 - **non-ABI:** Standardized the header in `DESIGN_BATCH_STREAM_CREATION.md` and added design document status definitions and a template to `docs/README.md`.
+- **non-ABI:** Recorded the decision not to emit a batch summary event for
+  `create_streams` in the ADR log, design note, and README.
+- **non-ABI:** Documented that `create_streams` validates every entry in input
+  order before checking the combined amount, so an entry error takes precedence
+  over `AmountTooLarge`; added a regression test pinning that order.
+- **non-ABI:** Shared creation-field validation across `create_stream`,
+  `create_stream_with_reference`, and `create_streams` using explicit
+  participant rules. `create_stream` now delegates to
+  `create_stream_with_reference` with an empty reference, preserving behavior,
+  events, and resource budgets.
 - **non-ABI:** Embedded contract metadata keys `version` and `repository` are
   now shown by `stellar contract inspect`.
 - Clarified the README around cliff/no-cliff semantics, exact-end withdrawals,

@@ -49,6 +49,59 @@ jobs:
         run: |
           cargo mutants --package tricklepay-stream --file contracts/stream/src/vesting.rs --file contracts/stream/src/status.rs --in-place -- --lib -- vesting status || true
 
+      - name: Summarize mutation testing results
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          summary_path = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          outcomes_path = Path("mutants.out/outcomes.json")
+          lines = ["### Mutation testing summary", ""]
+
+          if not outcomes_path.exists():
+              lines.append(
+                  "No `mutants.out/outcomes.json` report was produced. "
+                  "Check the workflow logs and the `mutants-report` artifact."
+              )
+          else:
+              data = json.loads(outcomes_path.read_text())
+              lines.extend(
+                  [
+                      "| Outcome | Count |",
+                      "| --- | ---: |",
+                      f"| Total mutants | {data.get('total_mutants', 0)} |",
+                      f"| Caught | {data.get('caught', 0)} |",
+                      f"| Missed | {data.get('missed', 0)} |",
+                      f"| Timeout | {data.get('timeout', 0)} |",
+                      f"| Unviable | {data.get('unviable', 0)} |",
+                      "",
+                  ]
+              )
+
+              missed = []
+              for outcome in data.get("outcomes", []):
+                  if outcome.get("summary") != "MissedMutant":
+                      continue
+                  scenario = outcome.get("scenario", {})
+                  mutant = scenario.get("Mutant") if isinstance(scenario, dict) else None
+                  name = mutant.get("name") if isinstance(mutant, dict) else None
+                  if name:
+                      missed.append(name)
+
+              if missed:
+                  lines.append(f"**Missed mutants ({len(missed)}):**")
+                  lines.append("")
+                  lines.extend(f"- `{name}`" for name in missed)
+              else:
+                  lines.append("No missed mutants reported.")
+
+          existing = summary_path.read_text() if summary_path.exists() else ""
+          summary_path.write_text(existing + "\n".join(lines) + "\n")
+          PY
+
       - name: Upload mutants report
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

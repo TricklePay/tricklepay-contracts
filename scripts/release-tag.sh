@@ -11,6 +11,11 @@ set -eu
 # 5. Drafts release notes with the hash and commit
 # 6. Asks for confirmation before creating the tag
 
+dry_run=0
+if [ "${1:-}" = "--dry-run" ]; then
+    dry_run=1
+fi
+
 # Check if working tree is clean
 if [ -n "$(git status --short)" ]; then
     echo "Error: working tree is dirty. Commit or stash all changes before releasing." >&2
@@ -25,6 +30,10 @@ make release-check > /dev/null 2>&1 || {
 
 # Extract version from CHANGELOG
 version=$(grep -m 1 '^## \[' CHANGELOG.md | sed 's/## \[//;s/\].*//')
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+    echo "Error: invalid version '$version' in CHANGELOG.md; expected MAJOR.MINOR.PATCH" >&2
+    exit 1
+fi
 echo "Release version: $version"
 
 # Compute WASM hash
@@ -83,6 +92,11 @@ echo "=== End Release Notes ==="
 echo ""
 echo "Tag name: $tag_name"
 echo ""
+
+if [ "$dry_run" = 1 ]; then
+    echo "Dry run: tag $tag_name not created."
+    exit 0
+fi
 
 # Ask for confirmation
 read -p "Create annotated tag $tag_name? (y/N) " -n 1 -r

@@ -388,7 +388,13 @@ stream's participants:
   than the requested amount without erroring would let a withdrawal report
   success while the recipient received less than the vesting math promised.
   Stream accounting (`withdrawn`, `total_amount`) is unaffected by the actual
-  transferred amount, only by what was requested.
+  transferred amount, only by what was requested. Cancellation has the same
+  mismatch: with a 10% fee, a stream funded with 1,000 receives only 900; a
+  midpoint cancellation can successfully report and emit a 500 sender refund
+  even though the sender receives 450. The stream retains a 500 recipient
+  claim while only 400 tokens remain escrowed, so that later withdrawal fails.
+  This outcome is pinned by `cancel_with_fee_on_transfer_token_reports_nominal_refund_but_sender_receives_less`
+  in `contracts/stream/src/tests/cancellation.rs`.
 - **Reentrancy.** Soroban rejects direct re-entry into a contract already on
   the call stack. A token whose `transfer` attempts to call back into this
   contract (for example, by calling `withdraw` or `cancel` from a transfer

@@ -564,6 +564,157 @@ fn custom_account_authorisation_fails_and_leaves_state_unchanged_when_denied() {
     );
 }
 
+fn create_stream_for_custom_sender(
+    t: &StreamTest<'_>,
+    sender_account: &soroban_sdk::Address,
+) -> u64 {
+    use soroban_sdk::{testutils::MockAuthInvoke, IntoVal};
+
+    let create_invoke = MockAuthInvoke {
+        contract: &t.contract.address,
+        fn_name: "create_stream",
+        args: soroban_sdk::vec![
+            &t.env,
+            sender_account.clone().into_val(&t.env),
+            t.recipient.clone().into_val(&t.env),
+            t.token_address.clone().into_val(&t.env),
+            1_000_i128.into_val(&t.env),
+            100_u64.into_val(&t.env),
+            1_100_u64.into_val(&t.env),
+            100_u64.into_val(&t.env),
+        ],
+        sub_invokes: &[MockAuthInvoke {
+            contract: &t.token_address,
+            fn_name: "transfer",
+            args: soroban_sdk::vec![
+                &t.env,
+                sender_account.clone().into_val(&t.env),
+                t.contract.address.clone().into_val(&t.env),
+                1_000_i128.into_val(&t.env),
+            ],
+            sub_invokes: &[],
+        }],
+    };
+    t.env
+        .set_auths(&[t.auth_entry(sender_account, &create_invoke)]);
+    t.contract.create_stream(
+        sender_account,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+    )
+}
+
+/// Issue #851 — A custom account sender can authorize the token transfer for a top-up.
+#[test]
+fn custom_account_can_authorize_topup_stream() {
+    use super::helpers::{CustomAccountContract, CustomAccountContractClient};
+    use soroban_sdk::{testutils::MockAuthInvoke, token::StellarAssetClient, IntoVal};
+
+    let t = StreamTest::setup(0);
+    t.set_time(100);
+    let sender_account = t.env.register(CustomAccountContract, ());
+    StellarAssetClient::new(&t.env, &t.token_address).mint(&sender_account, &1_500);
+    CustomAccountContractClient::new(&t.env, &sender_account).set_allowed(&true);
+    let id = create_stream_for_custom_sender(&t, &sender_account);
+    t.set_time(600);
+
+    let added_amount = 500_i128;
+    let transfer = MockAuthInvoke {
+        contract: &t.token_address,
+        fn_name: "transfer",
+        args: soroban_sdk::vec![
+            &t.env,
+            sender_account.clone().into_val(&t.env),
+            t.contract.address.clone().into_val(&t.env),
+            added_amount.into_val(&t.env),
+        ],
+        sub_invokes: &[],
+    };
+    let topup = MockAuthInvoke {
+        contract: &t.contract.address,
+        fn_name: "topup_stream",
+        args: soroban_sdk::vec![&t.env, id.into_val(&t.env), added_amount.into_val(&t.env),],
+        sub_invokes: core::slice::from_ref(&transfer),
+    };
+    t.env.set_auths(&[t.auth_entry(&sender_account, &topup)]);
+
+    t.contract.topup_stream(&id, &added_amount);
+
+    assert_eq!(t.contract.get_stream(&id).total_amount, 1_500);
+    assert_eq!(t.token.balance(&sender_account), 0);
+    assert_eq!(t.token.balance(&t.contract.address), 1_500);
+    let auths = t.env.auths();
+    assert_eq!(auths.len(), 1);
+    assert!(
+        auths.iter().any(|(address, _)| address == &sender_account),
+        "the custom sender must authorize topup_stream"
+    );
+}
+
+/// Issue #851 — A custom account that denies a top-up leaves the stream and
+/// token balances unchanged.
+#[test]
+fn custom_account_denial_rejects_topup_stream_without_changes() {
+    use super::helpers::{CustomAccountContract, CustomAccountContractClient};
+    use crate::events::ToppedUp;
+    use soroban_sdk::{testutils::MockAuthInvoke, token::StellarAssetClient, Event, IntoVal};
+
+    let t = StreamTest::setup(0);
+    t.set_time(100);
+    let sender_account = t.env.register(CustomAccountContract, ());
+    StellarAssetClient::new(&t.env, &t.token_address).mint(&sender_account, &1_500);
+    CustomAccountContractClient::new(&t.env, &sender_account).set_allowed(&true);
+    let id = create_stream_for_custom_sender(&t, &sender_account);
+    t.set_time(600);
+
+    let stream_before = t.contract.get_stream(&id);
+    let sender_balance_before = t.token.balance(&sender_account);
+    let contract_balance_before = t.token.balance(&t.contract.address);
+    let added_amount = 500_i128;
+    let transfer = MockAuthInvoke {
+        contract: &t.token_address,
+        fn_name: "transfer",
+        args: soroban_sdk::vec![
+            &t.env,
+            sender_account.clone().into_val(&t.env),
+            t.contract.address.clone().into_val(&t.env),
+            added_amount.into_val(&t.env),
+        ],
+        sub_invokes: &[],
+    };
+    let topup = MockAuthInvoke {
+        contract: &t.contract.address,
+        fn_name: "topup_stream",
+        args: soroban_sdk::vec![&t.env, id.into_val(&t.env), added_amount.into_val(&t.env),],
+        sub_invokes: core::slice::from_ref(&transfer),
+    };
+    CustomAccountContractClient::new(&t.env, &sender_account).set_allowed(&false);
+    t.env.set_auths(&[t.auth_entry(&sender_account, &topup)]);
+
+    assert!(t.contract.try_topup_stream(&id, &added_amount).is_err());
+
+    assert_eq!(t.contract.get_stream(&id), stream_before);
+    assert_eq!(t.token.balance(&sender_account), sender_balance_before);
+    assert_eq!(
+        t.token.balance(&t.contract.address),
+        contract_balance_before
+    );
+    t.assert_no_stream_event_topics(
+        ToppedUp {
+            sender: sender_account,
+            stream_id: id,
+            added_amount,
+            new_total_amount: 1_500,
+            new_end_time: 1_100,
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    );
+}
+
 /// Issue #713 — withdraw_many with two distinct recipients fails when only one
 /// authorizes, leaving all balances and stream state untouched.
 #[test]

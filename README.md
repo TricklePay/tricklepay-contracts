@@ -115,7 +115,7 @@ A stream is defined by a total amount and a window of time:
   the returned amounts follow input order, zero-balance streams return `0`,
   and only the first occurrence of a duplicate id can pay. Batches accept up to
   20 ids. An unknown id fails the whole invocation, and a batch with no
-  positive payout returns `NothingToWithdraw`.
+  positive payout, including an empty id list, returns `NothingToWithdraw`.
 - **Cancel** stops a stream early. The recipient keeps everything vested up to
   that moment; the unvested remainder is refunded to the sender. A cancelled
   stream's vested balance stays claimable. Cancellation rewrites the stored
@@ -190,7 +190,10 @@ sequenceDiagram
 
 #### Transfer recipient (`transfer_recipient`)
 
-`transfer_recipient(id, new_recipient)` changes who may withdraw the stream's vested balance. The current recipient must authorize the call. The vesting schedule, withdrawn amount, cancellation rights, and sender refund destination are unchanged, and no tokens move.
+`transfer_recipient(id, new_recipient)` changes who may withdraw the stream's vested balance. Only the stream's current recipient authorizes the call; the new recipient does not need to approve it. The new recipient gains withdrawal rights immediately, while the old recipient loses them. No tokens move, and the vesting schedule, `total_amount`, `withdrawn`, and the sender's cancellation rights and refund destination remain unchanged.
+
+- **Errors:** `StreamNotFound` if `id` does not exist (checked before authorization); an authorization failure if the current recipient does not authorize; `InvalidParticipant` if `new_recipient` is the stream contract itself or the current recipient. Transferring to the sender is allowed.
+- **Event:** A successful call emits `RecipientTransferred` with `old_recipient` and `new_recipient` as indexed topics and `stream_id` in the event data.
 
 ```mermaid
 sequenceDiagram
@@ -361,7 +364,8 @@ nominal per-second rate; the existing vesting calculation still distributes
 the full `total_amount` by `end_time`. A cancelled stream reports a rate of
 `0`. `withdrawable_many(ids)` returns amounts in the input order, uses `0` for
 unknown ids, and rejects more than `MAX_BATCH_SIZE` ids with
-`BatchTooLarge`. It is read-only and does not extend storage TTL.
+`BatchTooLarge`. An empty id list is not an error: it returns an empty list.
+It is read-only and does not extend storage TTL.
 
 ### Stream lifecycle and status transitions
 
@@ -786,6 +790,12 @@ token transfer or storage writes, so it consumes no id and moves no funds.
 address is rejected. Self-streams and token contracts acting as participants
 are accepted by both creation entry points.
 
+`create_streams` checks batch shape and shared participants first, then
+validates every entry in input order before summing the amounts. Entry errors
+therefore take precedence over `AmountTooLarge` for the combined total: the
+sum is checked only after every entry is valid. All validation still happens
+before any token transfer or storage write.
+
 For `cancel`, the stream lookup happens before sender authorization. An unknown
 id therefore returns `StreamNotFound` without requiring authorization. For an
 existing stream, the sender must authorize; then an already-cancelled stream
@@ -1170,7 +1180,8 @@ Topics appear first in the encoding; the data fields follow in declaration order
 
 ### `Created`
 
-Emitted by `create_stream`, `create_stream_with_reference`, and `create_streams` when a new stream is opened successfully.
+Emitted by `create_stream`, `create_stream_with_reference`, and
+`create_streams` when a new stream is opened successfully.
 
 | Field          | Kind  | Type      | Description                                                                                                |
 | -------------- | ----- | --------- | ---------------------------------------------------------------------------------------------------------- |
@@ -1197,6 +1208,12 @@ The optional reference is 64 bytes or fewer and is stored as an opaque
 but the contract does not validate text encoding or normalize the bytes.
 Call `create_stream_with_reference` to supply it; `create_stream` remains
 unchanged and stores an empty reference.
+
+`create_streams` emits one `Created` event per entry in input order after its
+single funding transfer. It does not emit a separate batch summary event;
+indexers that want to present a batch as one action can group those events by
+transaction hash. See [ADR: No batch summary event for batch
+creation](docs/DECISIONS.md#adr-no-batch-summary-event-for-batch-creation).
 
 ### `Withdrawn`
 
@@ -1529,7 +1546,7 @@ measured resource consumption in the local test environment using Soroban SDK
 | Entry point | CPU instructions | Memory (bytes) | Read entries | Write entries | Operations & Footprint |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `create_stream` | ~329,231 | ~128,436 | 9 | 5 | Reads instance & `StreamCount`; writes incremented counter & stream; executes token transfer |
-| `create_streams` (20 entries) | ~1,696,805 | ~754,188 | 28 | 24 | One sender authorization and one token transfer for the whole batch; writes 20 streams and emits 20 `Created` events |
+| `create_streams` (20 entries) | ~1,696,805 | ~754,188 | 28 | 24 | One sender authorization and one token transfer for the whole batch; writes 20 streams and emits 20 `Created` events with no separate batch summary event |
 | `withdraw` | ~327,290 | ~125,723 | 8 | 4 | Reads stream; writes updated withdrawn balance & bumps TTL; executes token payout transfer |
 | `withdraw_many` (20 ids) | ~5,672,659 | ~1,347,808 | 27 | 23 | One token transfer and `Withdrawn` event per positive stream payout |
 | `cancel` | ~325,373 | ~119,236 | 7 | 4 | Reads stream; writes cancelled flag & adjusted total; bumps TTL; executes token refund transfer |

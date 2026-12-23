@@ -92,79 +92,18 @@ impl StreamContract {
         end_time: u64,
         cliff_time: u64,
     ) -> Result<u64, StreamError> {
-        sender.require_auth();
-
-        // 1. Participants. Identity is the most fundamental precondition and
-        //    these are pure comparisons, so they run first.
-        //
-        //    This contract's own address is not valid in any role. Each case
-        //    fails differently — an unclaimable recipient, a token with no
-        //    `transfer` entry point, a sender drawing on the holdings that
-        //    back every other stream — so all three are refused here.
-        let this = env.current_contract_address();
-        if sender == this || recipient == this || token == this {
-            return Err(StreamError::InvalidParticipant);
-        }
-
-        // 2. Amount.
-        if total_amount <= 0 {
-            return Err(StreamError::InvalidAmount);
-        }
-        if total_amount > MAX_AMOUNT {
-            return Err(StreamError::AmountTooLarge);
-        }
-        // 3. Schedule.
-        if start_time >= end_time {
-            return Err(StreamError::InvalidTimeRange);
-        }
-        if cliff_time < start_time || cliff_time > end_time {
-            return Err(StreamError::InvalidCliff);
-        }
-        // Reject a window that is entirely in the past. A stream whose
-        // end_time has already passed would be 100 % vested on creation —
-        // effectively an immediate transfer with extra ceremony. Callers who
-        // genuinely need that should use a token transfer directly.
-        let created_at = env.ledger().timestamp();
-        if end_time <= created_at {
-            return Err(StreamError::StreamWindowInPast);
-        }
-
-        // 4. Capacity. Reserve the id before any tokens move. The counter is
-        //    the source of every id and never reuses one, so if it were
-        //    allowed to wrap the next stream would be written over a record
-        //    that already exists. Checking here means an exhausted counter
-        //    costs the caller nothing.
-        let id = storage::stream_count(&env);
-        let next_id = id.checked_add(1).ok_or(StreamError::StreamCountExhausted)?;
-
-        // Effects. Every rejection above returns before this point, so a
-        // failed creation never moves tokens or touches storage.
-        TokenClient::new(&env, &token).transfer(
-            &sender,
-            env.current_contract_address(),
-            &total_amount,
-        );
-
-        let stream = Stream {
+        let reference = Bytes::new(&env);
+        Self::create_stream_with_reference(
+            env,
             sender,
             recipient,
             token,
             total_amount,
-            withdrawn: 0,
             start_time,
             end_time,
             cliff_time,
-            cancelled: false,
-            created_at,
-            reference: Bytes::new(&env),
-        };
-        storage::set_stream(&env, id, &stream);
-        storage::set_stream_count(&env, next_id);
-        storage::extend_instance_ttl(&env);
-
-        events::publish_created(&env, id, &stream);
-
-        Ok(id)
+            reference,
+        )
     }
 
     /// Open a stream with an optional opaque payroll or invoice reference.
@@ -192,27 +131,17 @@ impl StreamContract {
             return Err(StreamError::ReferenceTooLong);
         }
 
-        let this = env.current_contract_address();
-        if sender == this || recipient == this || token == this {
-            return Err(StreamError::InvalidParticipant);
-        }
-        if total_amount <= 0 {
-            return Err(StreamError::InvalidAmount);
-        }
-        if total_amount > MAX_AMOUNT {
-            return Err(StreamError::AmountTooLarge);
-        }
-        if start_time >= end_time {
-            return Err(StreamError::InvalidTimeRange);
-        }
-        if cliff_time < start_time || cliff_time > end_time {
-            return Err(StreamError::InvalidCliff);
-        }
-
         let created_at = env.ledger().timestamp();
-        if end_time <= created_at {
-            return Err(StreamError::StreamWindowInPast);
+        CreationFields {
+            sender: &sender,
+            recipient: &recipient,
+            token: &token,
+            total_amount,
+            start_time,
+            end_time,
+            cliff_time,
         }
+        .validate(&env, created_at, ParticipantRules::SINGLE_STREAM)?;
 
         let id = storage::stream_count(&env);
         let next_id = id.checked_add(1).ok_or(StreamError::StreamCountExhausted)?;
@@ -270,9 +199,12 @@ impl StreamContract {
     ///    schedule, cliff, and future end time, using the same rules as
     ///    [`Self::create_stream`]. Self-streams (`recipient == sender`) and
     ///    token contracts acting as `sender` or `recipient` are allowed, just
-    ///    as in `create_stream`.
-    /// 5. **Combined amount** — [`StreamError::AmountTooLarge`] if summing the
-    ///    entries overflows `i128` or exceeds [`MAX_AMOUNT`].
+    ///    as in `create_stream`. Every entry is checked before the combined
+    ///    amount is considered, so an entry error takes precedence when both
+    ///    apply.
+    /// 5. **Combined amount** — only after every entry is valid,
+    ///    [`StreamError::AmountTooLarge`] if summing the entries overflows
+    ///    `i128` or exceeds [`MAX_AMOUNT`].
     /// 6. **Capacity** — [`StreamError::StreamCountExhausted`] if the id counter
     ///    cannot allocate every entry without overflowing `u64`.
     ///
@@ -297,40 +229,29 @@ impl StreamContract {
             return Err(StreamError::BatchTooLarge);
         }
 
-        // 2. Shared participants. This contract's own address is never valid in
-        //    either role. The same participant rules as `create_stream` apply,
-        //    so self-streams and token contracts as participants are allowed.
-        let this = env.current_contract_address();
-        if sender == this || token == this {
-            return Err(StreamError::InvalidParticipant);
-        }
-
-        // 3. Every entry, in input order. A batch is accepted only if all of
-        //    its entries are valid, so a single failure rejects the lot.
+        // 2. Every entry, in input order. Batch creation applies the same
+        //    participant rules as `create_stream`: self-streams and token
+        //    contracts as participants are allowed. A batch is accepted only
+        //    if all of its entries are valid, so a single failure rejects the
+        //    lot.
         let now = env.ledger().timestamp();
         for entry in entries.iter() {
-            if entry.recipient == this {
-                return Err(StreamError::InvalidParticipant);
+            CreationFields {
+                sender: &sender,
+                recipient: &entry.recipient,
+                token: &token,
+                total_amount: entry.total_amount,
+                start_time: entry.start_time,
+                end_time: entry.end_time,
+                cliff_time: entry.cliff_time,
             }
-            if entry.total_amount <= 0 {
-                return Err(StreamError::InvalidAmount);
-            }
-            if entry.total_amount > MAX_AMOUNT {
-                return Err(StreamError::AmountTooLarge);
-            }
-            if entry.start_time >= entry.end_time {
-                return Err(StreamError::InvalidTimeRange);
-            }
-            if entry.cliff_time < entry.start_time || entry.cliff_time > entry.end_time {
-                return Err(StreamError::InvalidCliff);
-            }
-            if entry.end_time <= now {
-                return Err(StreamError::StreamWindowInPast);
-            }
+            .validate(&env, now, ParticipantRules::BATCH_STREAM)?;
         }
 
-        // 4. Combined amount. The checked sum keeps the single transfer inside
-        //    the supported amount ceiling.
+        // 3. Combined amount. This runs only after every entry is valid, so an
+        //    entry error wins when both an invalid entry and an oversized total
+        //    apply. The checked sum keeps the single transfer inside the
+        //    supported amount ceiling.
         let mut total: i128 = 0;
         for entry in entries.iter() {
             total = total
@@ -341,7 +262,7 @@ impl StreamContract {
             }
         }
 
-        // 5. Capacity. Reserve every id before any tokens move.
+        // 4. Capacity. Reserve every id before any tokens move.
         let start_id = storage::stream_count(&env);
         let next_id = start_id
             .checked_add(u64::from(entries.len()))
@@ -407,10 +328,12 @@ impl StreamContract {
         id: u64,
         new_recipient: Address,
     ) -> Result<(), StreamError> {
-        let mut stream = storage::get_stream_readonly(&env, id).ok_or(StreamError::StreamNotFound)?;
+        let mut stream =
+            storage::get_stream_readonly(&env, id).ok_or(StreamError::StreamNotFound)?;
         stream.recipient.require_auth();
 
-        if new_recipient == env.current_contract_address() || new_recipient == stream.recipient {
+        reject_contract_address(&env, &[&new_recipient])?;
+        if new_recipient == stream.recipient {
             return Err(StreamError::InvalidParticipant);
         }
 
@@ -543,9 +466,7 @@ impl StreamContract {
             if amount <= 0 {
                 return Err(StreamError::InvalidAmount);
             }
-            if destination == env.current_contract_address() {
-                return Err(StreamError::InvalidParticipant);
-            }
+            reject_contract_address(&env, &[&destination])?;
             if amount > available {
                 return Err(StreamError::InsufficientBalance);
             }
@@ -747,7 +668,11 @@ impl StreamContract {
     /// # let timestamp = 1_000_000u64;
     /// let settlement = client.cancel_preview(&stream_id, &timestamp);
     /// ```
-    pub fn cancel_preview(env: Env, id: u64, timestamp: u64) -> Result<vesting::Settlement, StreamError> {
+    pub fn cancel_preview(
+        env: Env,
+        id: u64,
+        timestamp: u64,
+    ) -> Result<vesting::Settlement, StreamError> {
         let stream = storage::get_stream_readonly(&env, id).ok_or(StreamError::StreamNotFound)?;
         if stream.cancelled {
             return Err(StreamError::AlreadyCancelled);
@@ -929,6 +854,82 @@ impl StreamContract {
     pub fn max_amount(_env: Env) -> i128 {
         MAX_AMOUNT
     }
+}
+
+/// Participant rules applied to stream creation entry points.
+#[derive(Clone, Copy)]
+struct ParticipantRules {
+    reject_token_as_sender: bool,
+    reject_recipient_as_sender: bool,
+    reject_recipient_as_token: bool,
+}
+
+impl ParticipantRules {
+    const SINGLE_STREAM: Self = Self {
+        reject_token_as_sender: false,
+        reject_recipient_as_sender: false,
+        reject_recipient_as_token: false,
+    };
+
+    /// Batch creation matches `create_stream`: only the stream contract's own
+    /// address is rejected, so self-streams and token contracts as
+    /// participants are allowed.
+    const BATCH_STREAM: Self = Self::SINGLE_STREAM;
+}
+
+/// Fields and ordering shared by every stream creation entry point.
+struct CreationFields<'a> {
+    sender: &'a Address,
+    recipient: &'a Address,
+    token: &'a Address,
+    total_amount: i128,
+    start_time: u64,
+    end_time: u64,
+    cliff_time: u64,
+}
+
+impl CreationFields<'_> {
+    fn validate(
+        &self,
+        env: &Env,
+        now: u64,
+        participant_rules: ParticipantRules,
+    ) -> Result<(), StreamError> {
+        reject_contract_address(env, &[self.sender, self.recipient, self.token])?;
+        if (participant_rules.reject_token_as_sender && self.token == self.sender)
+            || (participant_rules.reject_recipient_as_sender && self.recipient == self.sender)
+            || (participant_rules.reject_recipient_as_token && self.recipient == self.token)
+        {
+            return Err(StreamError::InvalidParticipant);
+        }
+        if self.total_amount <= 0 {
+            return Err(StreamError::InvalidAmount);
+        }
+        if self.total_amount > MAX_AMOUNT {
+            return Err(StreamError::AmountTooLarge);
+        }
+        if self.start_time >= self.end_time {
+            return Err(StreamError::InvalidTimeRange);
+        }
+        if self.cliff_time < self.start_time || self.cliff_time > self.end_time {
+            return Err(StreamError::InvalidCliff);
+        }
+        if self.end_time <= now {
+            return Err(StreamError::StreamWindowInPast);
+        }
+        Ok(())
+    }
+}
+
+fn reject_contract_address(env: &Env, participants: &[&Address]) -> Result<(), StreamError> {
+    let contract_address = env.current_contract_address();
+    if participants
+        .iter()
+        .any(|participant| **participant == contract_address)
+    {
+        return Err(StreamError::InvalidParticipant);
+    }
+    Ok(())
 }
 
 /// Shared body of [`StreamContract::withdraw`],
