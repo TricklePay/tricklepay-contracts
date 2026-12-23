@@ -120,7 +120,9 @@ A stream is defined by a total amount and a window of time:
   `withdrawable_many` views return an empty list instead.
 - **Cancel** stops a stream early. The recipient keeps everything vested up to
   that moment; the unvested remainder is refunded to the sender. A cancelled
-  stream's vested balance stays claimable.
+  stream's vested balance stays claimable. Cancellation rewrites the stored
+  schedule in place; see [Worked example: `cancel`](#worked-example-cancel) for
+  the changed fields and where the originals remain.
 
 ### Lifecycle sequence diagrams
 
@@ -515,6 +517,23 @@ Using the same no-cliff reference stream — 1000 units, `start_time = 100`,
   and `end_time = 600`; the vesting window is closed, so the vested amount
   cannot grow beyond what had accrued at the cancellation instant.
 
+When `cancel` runs, it rewrites the stored `Stream` record at `now`:
+
+| Field          | Value after cancellation       |
+| -------------- | ------------------------------ |
+| `total_amount` | Amount vested at `now`         |
+| `start_time`   | `min(start_time, now)`         |
+| `cliff_time`   | `min(cliff_time, now)`         |
+| `end_time`     | `now`                          |
+| `cancelled`    | `true`                         |
+
+The original schedule is not retained in the rewritten record. The `Created`
+event preserves the initial `total_amount`, `start_time`, `end_time`, and
+`cliff_time`; each `ToppedUp` event preserves `added_amount`,
+`new_total_amount`, and `new_end_time`. Reconstruct the original schedule and
+pre-cancellation total from those events. This decision is recorded in
+[docs/DECISIONS.md § ADR: Cancellation Rewrites the Stored Schedule in Place](docs/DECISIONS.md#adr-cancellation-rewrites-the-stored-schedule-in-place).
+
 ```text
 cancel(id) -> 500   // 500 refunded to sender; 500 stays claimable by recipient
 ```
@@ -742,7 +761,7 @@ reassigned.
 | 10   | `AmountTooLarge`          | `total_amount` exceeds `MAX_AMOUNT` (i64::MAX) at stream creation. The cap guarantees vesting arithmetic never overflows.                                                                                         |
 | 11   | `StreamWindowInPast`      | `end_time` is not in the future at stream creation — the window would be entirely in the past, making the stream 100 % vested immediately (use a direct token transfer instead).                                  |
 | 12   | `StreamCountExhausted`    | The stream id counter has reached `u64::MAX` and cannot increment further without wrapping (which would overwrite existing streams). No further streams can be created on this contract instance.                 |
-| 13   | `InvalidParticipant`      | For `create_stream` and `create_stream_with_reference`, any of `sender`, `recipient`, or `token` is the stream contract's own address. For `create_streams`, `sender` or `token` is the stream contract's own address, `token` is `sender`, or any entry's `recipient` is the stream contract's own address, the `token`, or the `sender`. Unlike the single-stream entry points, `create_streams` rejects `recipient == sender`; self-streams remain allowed through `create_stream` and `create_stream_with_reference`. |
+| 13   | `InvalidParticipant`      | For `create_stream`, `create_stream_with_reference`, and `create_streams`, any of `sender`, `recipient`, or `token` is the stream contract's own address; self-streams (`sender == recipient`) and token contracts acting as `sender` or `recipient` are allowed. Also returned when `transfer_recipient` targets the contract or the current recipient, or `withdraw_to` uses the contract as `destination`. |
 | 14   | `BatchTooLarge`          | `get_streams` is called with more than `MAX_BATCH_SIZE` stream ids in a single request, or `create_streams` is called with more than 20 entries.                                                                     |
 | 15   | `EmptyBatch`             | `create_streams` is called with no entries.                                                                                                                                                                        |
 | 16   | `ReferenceTooLong`        | `create_stream_with_reference` receives more than `MAX_REFERENCE_LENGTH` (64) bytes. No state or tokens change.                                                                                                     |
@@ -770,6 +789,10 @@ or in the relevant `docs/` guide, not in the embedded contract spec.
 contract address as sender, recipient, or token, followed by amount validity
 and maximum, schedule validity, and id capacity. Each rejection occurs before
 token transfer or storage writes, so it consumes no id and moves no funds.
+`create_streams` applies the same participant rule to its shared `sender` and
+`token` and to every entry's `recipient`: only the stream contract's own
+address is rejected. Self-streams and token contracts acting as participants
+are accepted by both creation entry points.
 
 `create_streams` checks batch shape and shared participants first, then
 validates every entry in input order before summing the amounts. Entry errors
@@ -1105,16 +1128,19 @@ cancellation returns the unvested remainder, which is this figure at the
 instant of cancellation.
 
 **How cancellation changes what `locked` means.** `cancel` refunds the
-current `locked` value to the sender, then freezes the stream: `total_amount`
-is cut down to the vested amount at that instant and `end_time` is set to
-`now` (see
-[THREAT_MODEL.md § Invariants](THREAT_MODEL.md#invariants)). Recomputing
-`vested_amount` for any later time then returns that same frozen total, so
-`locked` is `0` forever after — but for a different reason than it was `0`
-at full vesting: there is no schedule left to run, not because the contract
-already paid out everything for that stream. A cancelled stream's
-vested-but-unwithdrawn balance, if the recipient has not claimed it yet,
-still exists in escrow and is reported by `withdrawable`, not `locked`.
+current `locked` value to the sender, then freezes the stream in place:
+`total_amount` becomes the vested amount at `now`, `start_time` and `cliff_time`
+are clamped to `min(original, now)`, and `end_time` becomes `now` (see
+[THREAT_MODEL.md § Invariants](THREAT_MODEL.md#invariants)). The original
+schedule and pre-cancellation total remain in `Created` and `ToppedUp` events
+(see [Worked example: `cancel`](#worked-example-cancel) and [the cancellation
+ADR](docs/DECISIONS.md#adr-cancellation-rewrites-the-stored-schedule-in-place)).
+Recomputing `vested_amount` for any later time then returns that same frozen
+total, so `locked` is `0` forever after — but for a different reason than it
+was `0` at full vesting: there is no schedule left to run, not because the
+contract already paid out everything for that stream. A cancelled stream's
+vested-but-unwithdrawn balance, if the recipient has not claimed it yet, still
+exists in escrow and is reported by `withdrawable`, not `locked`.
 
 ## Upgradeability
 
@@ -1177,6 +1203,10 @@ Emitted by `create_stream`, `create_stream_with_reference`, and
 Indexers can subscribe on the `sender` or `recipient` topics to receive all
 streams for a given address without scanning every event.
 
+Because `cancel` rewrites the stored schedule, `Created` is the authoritative
+record of the stream's original `total_amount`, `start_time`, `end_time`, and
+`cliff_time`.
+
 The optional reference is 64 bytes or fewer and is stored as an opaque
 `Bytes` value. UTF-8 text is recommended for invoice or payroll identifiers,
 but the contract does not validate text encoding or normalize the bytes.
@@ -1235,6 +1265,11 @@ Emitted by `topup_stream` when a sender deposits additional tokens into an exist
 | `added_amount`     | data  | `i128`    | Number of additional tokens deposited                      |
 | `new_total_amount` | data  | `i128`    | New cumulative total tokens locked in the stream           |
 | `new_end_time`     | data  | `u64`     | Stream end time (preserved under rate increase model)      |
+
+`ToppedUp` is cumulative: `new_total_amount` is the total in force after the
+deposit, and `new_end_time` is unchanged under the rate-increase model. After a
+later cancellation, `Created` and `ToppedUp` preserve the original schedule and
+pre-cancellation total.
 
 ### `RecipientTransferred`
 
@@ -1297,6 +1332,8 @@ events, topic segments are passed as base64-encoded `ScVal` values or wildcards
   - `"created"`: `AAAADwAAAAdjcmVhdGVkAA==`
   - `"withdrawn"`: `AAAADwAAAAl3aXRoZHJhd24AAAA=`
   - `"cancelled"`: `AAAADwAAAAljYW5jZWxsZWQAAAA=`
+  - `"topped_up"`: `AAAADwAAAAl0b3BwZWRfdXAAAAA=`
+  - `"recipient_transferred"`: `AAAADwAAABVyZWNpcGllbnRfdHJhbnNmZXJyZWQAAAA=`
 - **Address topics (indices 1 & 2):** ScVal address values (e.g.,
   `ScVal::Address`). In JSON-RPC requests, addresses are formatted as base64 XDR.
 
@@ -1425,6 +1462,97 @@ The `Cancelled` event defines topics `[symbol("cancelled"), sender]`:
 > Indexers tracking recipient streams must either associate cancellations by stream
 > id from earlier `Created` events, scan unindexed event payloads, or query
 > `get_stream`.
+
+#### 5. Filter `ToppedUp` events by sender
+
+The `ToppedUp` event defines topics `[symbol("topped_up"), sender]`. Match the
+sender in position 1; `stream_id`, `added_amount`, `new_total_amount`, and
+`new_end_time` are unindexed data fields.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "getEvents",
+  "params": {
+    "startLedger": 1000000,
+    "filters": [
+      {
+        "type": "contract",
+        "contractIds": ["CA...<STREAM_CONTRACT_ID>..."],
+        "topics": [
+          ["AAAADwAAAAl0b3BwZWRfdXAAAAA="],
+          ["AAAACgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"]
+        ]
+      }
+    ],
+    "pagination": {
+      "limit": 100
+    }
+  }
+}
+```
+
+#### 6. Filter `RecipientTransferred` events by old or new recipient
+
+The `RecipientTransferred` event defines topics
+`[symbol("recipient_transferred"), old_recipient, new_recipient]`.
+
+To filter for transfers away from a specific old recipient, match position 1
+and wildcard the new recipient:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "getEvents",
+  "params": {
+    "startLedger": 1000000,
+    "filters": [
+      {
+        "type": "contract",
+        "contractIds": ["CA...<STREAM_CONTRACT_ID>..."],
+        "topics": [
+          ["AAAADwAAABVyZWNpcGllbnRfdHJhbnNmZXJyZWQAAAA="],
+          ["AAAACgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"],
+          ["*"]
+        ]
+      }
+    ],
+    "pagination": {
+      "limit": 100
+    }
+  }
+}
+```
+
+To filter for transfers to a specific new recipient, wildcard the old recipient
+and match position 2:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "getEvents",
+  "params": {
+    "startLedger": 1000000,
+    "filters": [
+      {
+        "type": "contract",
+        "contractIds": ["CA...<STREAM_CONTRACT_ID>..."],
+        "topics": [
+          ["AAAADwAAABVyZWNpcGllbnRfdHJhbnNmZXJyZWQAAAA="],
+          ["*"],
+          ["AAAACgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"]
+        ]
+      }
+    ],
+    "pagination": {
+      "limit": 100
+    }
+  }
+}
+```
 
 #### Retention window and pagination cursor
 
@@ -1781,6 +1909,7 @@ console.log('Transferred amount:', paidAmount); // returns BigInt (i128)
 
 #### 5. `cancel`
 Cancels the stream, freezes accrued vesting for recipient withdrawal, and refunds unvested remainder to sender.
+`get_stream` afterwards returns the rewritten record (`total_amount` set to the vested amount, `start_time` and `cliff_time` clamped to `now`, and `end_time = now`); read `Created` and `ToppedUp` events for the original schedule and pre-cancellation total.
 
 ```javascript
 // Argument types:
@@ -1797,7 +1926,7 @@ console.log('Refunded to sender:', refundedToSender); // returns BigInt (i128)
 Views do not mutate state and are executed using transaction simulation (`server.simulateTransaction`).
 
 #### 1. `get_stream` (extends TTL if below bump threshold)
-Fetches the full `Stream` record.
+Fetches the full `Stream` record. For a cancelled stream this is the rewritten settlement record, not the original schedule.
 
 ```javascript
 // Argument: id: u64
@@ -2007,6 +2136,111 @@ async function fetchCreatedEvents(server, contractId, startLedger) {
   });
 
   return decodedEvents;
+}
+```
+
+### Decoding `ToppedUp` events with `getEvents`
+
+`ToppedUp` topics are `[symbol("topped_up"), sender]`. Its data map carries
+`stream_id`, `added_amount`, `new_total_amount`, and `new_end_time`.
+
+```javascript
+import { scValToNative, xdr } from '@stellar/stellar-sdk';
+
+/**
+ * Fetch and decode ToppedUp events for the contract.
+ */
+async function fetchToppedUpEvents(server, contractId, startLedger) {
+  const response = await server.getEvents({
+    startLedger,
+    filters: [
+      {
+        type: 'contract',
+        contractIds: [contractId],
+        topics: [
+          // Filter by event topic prefix: "topped_up"
+          [xdr.ScVal.scvSymbol('topped_up').toXDR('base64')],
+        ],
+      },
+    ],
+  });
+
+  return response.events.map((event) => {
+    // Topic 0: symbol "topped_up"
+    // Topic 1: sender Address
+    const rawTopics = event.topic.map((t) => xdr.ScVal.fromXDR(t, 'base64'));
+    const type = scValToNative(rawTopics[0]);
+    const sender = scValToNative(rawTopics[1]);
+
+    // The data payload is an ScVal map in declaration order.
+    const data = scValToNative(xdr.ScVal.fromXDR(event.value, 'base64'));
+
+    return {
+      id: event.id,
+      ledger: event.ledger,
+      ledgerClosedAt: event.ledgerClosedAt,
+      type,
+      sender,
+      streamId: data.stream_id,             // bigint (u64)
+      addedAmount: data.added_amount,       // bigint (i128)
+      newTotalAmount: data.new_total_amount,// bigint (i128)
+      newEndTime: data.new_end_time,        // bigint (u64)
+    };
+  });
+}
+```
+
+### Decoding `RecipientTransferred` events with `getEvents`
+
+`RecipientTransferred` topics are
+`[symbol("recipient_transferred"), old_recipient, new_recipient]`, and its data
+map carries `stream_id`. To narrow the RPC query to a specific old or new
+recipient, match that address in topic position 1 or 2 respectively, as shown
+in the JSON-RPC examples above.
+
+```javascript
+import { scValToNative, xdr } from '@stellar/stellar-sdk';
+
+/**
+ * Fetch and decode RecipientTransferred events for the contract.
+ */
+async function fetchRecipientTransferredEvents(server, contractId, startLedger) {
+  const response = await server.getEvents({
+    startLedger,
+    filters: [
+      {
+        type: 'contract',
+        contractIds: [contractId],
+        topics: [
+          // Filter by event topic prefix: "recipient_transferred"
+          [xdr.ScVal.scvSymbol('recipient_transferred').toXDR('base64')],
+        ],
+      },
+    ],
+  });
+
+  return response.events.map((event) => {
+    // Topic 0: symbol "recipient_transferred"
+    // Topic 1: old_recipient Address
+    // Topic 2: new_recipient Address
+    const rawTopics = event.topic.map((t) => xdr.ScVal.fromXDR(t, 'base64'));
+    const type = scValToNative(rawTopics[0]);
+    const oldRecipient = scValToNative(rawTopics[1]);
+    const newRecipient = scValToNative(rawTopics[2]);
+
+    // The data payload is an ScVal map containing stream_id.
+    const data = scValToNative(xdr.ScVal.fromXDR(event.value, 'base64'));
+
+    return {
+      id: event.id,
+      ledger: event.ledger,
+      ledgerClosedAt: event.ledgerClosedAt,
+      type,
+      oldRecipient,
+      newRecipient,
+      streamId: data.stream_id, // bigint (u64)
+    };
+  });
 }
 ```
 

@@ -101,6 +101,53 @@ fn stream_error_all_matches_exhaustive_match() {
 const CHANGELOG: &str = include_str!("../../../../CHANGELOG.md");
 const CONTRACT_SOURCE: &str = include_str!("../contract.rs");
 
+fn is_identifier_char(character: char) -> bool {
+    character.is_ascii_alphanumeric() || character == '_'
+}
+
+/// Match an entry point name only when it appears as a whole identifier,
+/// including when wrapped in backticks such as `` `withdraw` ``.
+fn contains_whole_identifier(text: &str, identifier: &str) -> bool {
+    if identifier.is_empty() {
+        return false;
+    }
+
+    text.match_indices(identifier).any(|(start, _)| {
+        let before = text[..start].chars().next_back();
+        let after = text[start + identifier.len()..].chars().next();
+        let whole_word = before.is_none_or(|character| !is_identifier_char(character))
+            && after.is_none_or(|character| !is_identifier_char(character));
+        let backticked = before == Some('`') && after == Some('`');
+        whole_word || backticked
+    })
+}
+
+#[test]
+fn documentation_name_matching_requires_whole_identifiers() {
+    assert!(contains_whole_identifier(
+        "Call `withdraw` to release vested tokens.",
+        "withdraw"
+    ));
+    assert!(contains_whole_identifier("withdraw(id)", "withdraw"));
+    assert!(contains_whole_identifier(
+        "Added `create_streams` for payroll batches.",
+        "create_streams"
+    ));
+    assert!(!contains_whole_identifier(
+        "withdraw_amount(id, amount)",
+        "withdraw"
+    ));
+    assert!(!contains_whole_identifier("withdrawable(id)", "withdraw"));
+    assert!(!contains_whole_identifier(
+        "cancel_preview(id, timestamp)",
+        "cancel"
+    ));
+    assert!(!contains_whole_identifier(
+        "create_streams",
+        "create_stream"
+    ));
+}
+
 #[test]
 fn changelog_covers_every_entry_point() {
     // Extract all public function names from contract.rs
@@ -117,7 +164,7 @@ fn changelog_covers_every_entry_point() {
     // Check each entry point is mentioned in the CHANGELOG
     let mut missing = std::vec::Vec::new();
     for fn_name in &entry_points {
-        if !CHANGELOG.contains(fn_name) {
+        if !contains_whole_identifier(CHANGELOG, fn_name) {
             missing.push(fn_name.clone());
         }
     }
@@ -130,6 +177,7 @@ fn changelog_covers_every_entry_point() {
 }
 
 const INTERFACE_SNAPSHOT: &str = include_str!("../../../../docs/interface.txt");
+
 #[test]
 fn readme_view_table_matches_contract_read_only_functions() {
     let contract_lines: std::vec::Vec<&str> = CONTRACT_SOURCE.lines().collect();
@@ -189,16 +237,20 @@ fn readme_view_table_matches_contract_read_only_functions() {
 
     let mut missing_in_readme = std::vec::Vec::new();
     for fn_name in &readonly_functions {
-        if !mutating_functions.contains(fn_name.as_str())
-            && !readme_view_functions.contains(fn_name)
-        {
+        let in_readme = readme_view_functions
+            .iter()
+            .any(|view_name| contains_whole_identifier(view_name, fn_name));
+        if !mutating_functions.contains(fn_name.as_str()) && !in_readme {
             missing_in_readme.push(fn_name.clone());
         }
     }
 
     let mut extra_in_readme = std::vec::Vec::new();
     for fn_name in &readme_view_functions {
-        if !readonly_functions.contains(fn_name) {
+        let in_contract = readonly_functions
+            .iter()
+            .any(|contract_name| contains_whole_identifier(contract_name, fn_name));
+        if !in_contract {
             extra_in_readme.push(fn_name.clone());
         }
     }

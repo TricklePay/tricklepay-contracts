@@ -54,6 +54,18 @@ pub struct StreamInput {
     pub cliff_time: u64,
 }
 
+/// Result of previewing a top-up that preserves the stream's original rate by
+/// extending its end time.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TopupPreview {
+    pub new_total_amount: i128,
+    pub new_end_time: u64,
+    pub rate_numerator: i128,
+    pub rate_denominator: u64,
+    pub vested_amount: i128,
+}
+
 impl Stream {
     /// Returns the amount vested at `now`.
     pub fn vested_amount(&self, now: u64) -> i128 {
