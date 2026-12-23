@@ -584,3 +584,86 @@ fn compiled_wasm_transfer_recipient_lifecycle() {
     assert_eq!(token.balance(&new_recipient), 500);
     assert_eq!(token.balance(&old_recipient), 0);
 }
+
+const INTERFACE_SNAPSHOT: &str = include_str!("../../../../docs/interface.txt");
+
+/// Read a LEB128 unsigned integer, advancing `at`.
+fn read_leb(bytes: &[u8], at: &mut usize) -> usize {
+    let mut value = 0usize;
+    let mut shift = 0;
+    loop {
+        let byte = bytes[*at];
+        *at += 1;
+        value |= usize::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return value;
+        }
+        shift += 7;
+    }
+}
+
+/// Names of the functions the WASM module exports.
+fn exported_functions(wasm: &[u8]) -> Vec<std::string::String> {
+    assert_eq!(&wasm[..4], b"\0asm", "not a WASM module");
+    let mut names = Vec::new();
+    let mut at = 8;
+    while at < wasm.len() {
+        let id = wasm[at];
+        at += 1;
+        let size = read_leb(wasm, &mut at);
+        let end = at + size;
+        if id == 7 {
+            let count = read_leb(wasm, &mut at);
+            for _ in 0..count {
+                let len = read_leb(wasm, &mut at);
+                let name = std::string::String::from_utf8_lossy(&wasm[at..at + len]).into_owned();
+                at += len;
+                let kind = wasm[at];
+                at += 1;
+                read_leb(wasm, &mut at);
+                if kind == 0 {
+                    names.push(name);
+                }
+            }
+        }
+        at = end;
+    }
+    names
+}
+
+/// The built WASM exports exactly the entry points `docs/interface.txt` lists.
+/// Skipped outside CI when the WASM has not been built, like the other WASM
+/// tests.
+#[test]
+fn compiled_wasm_exports_match_the_interface_snapshot() {
+    let Some(wasm) = load_wasm_bytes_or_skip() else {
+        return;
+    };
+
+    let start = INTERFACE_SNAPSHOT
+        .find("pub trait Contract {")
+        .expect("docs/interface.txt must contain the Contract trait");
+    let body = &INTERFACE_SNAPSHOT[start..];
+    let body = &body[..body.find("\n}").expect("the Contract trait must end")];
+    let mut expected: Vec<std::string::String> = body
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("fn "))
+        .filter_map(|rest| rest.split('(').next())
+        .map(|name| name.trim().into())
+        .collect();
+    expected.sort();
+
+    // `_` is the linking stub the Soroban toolchain adds to every contract.
+    let mut actual: Vec<std::string::String> = exported_functions(&wasm)
+        .into_iter()
+        .filter(|name| name != "_")
+        .collect();
+    actual.sort();
+
+    let missing: Vec<_> = expected.iter().filter(|n| !actual.contains(n)).collect();
+    let unexpected: Vec<_> = actual.iter().filter(|n| !expected.contains(n)).collect();
+    assert!(
+        missing.is_empty() && unexpected.is_empty(),
+        "WASM exports differ from docs/interface.txt: missing from the binary {missing:?}, not in the snapshot {unexpected:?}"
+    );
+}

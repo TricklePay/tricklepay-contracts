@@ -8,7 +8,74 @@ use crate::events;
 use crate::storage;
 use crate::types::{Stream, StreamInput};
 
+use super::reject_contract_address;
 use super::token::transfer;
+
+/// Participant rules that differ between single and batch stream creation.
+#[derive(Clone, Copy)]
+struct ParticipantRules {
+    reject_token_as_sender: bool,
+    reject_recipient_as_sender: bool,
+    reject_recipient_as_token: bool,
+}
+
+impl ParticipantRules {
+    const SINGLE_STREAM: Self = Self {
+        reject_token_as_sender: false,
+        reject_recipient_as_sender: false,
+        reject_recipient_as_token: false,
+    };
+
+    const BATCH_STREAM: Self = Self {
+        reject_token_as_sender: true,
+        reject_recipient_as_sender: true,
+        reject_recipient_as_token: true,
+    };
+}
+
+/// Fields and ordering shared by every stream creation entry point.
+struct CreationFields<'a> {
+    sender: &'a Address,
+    recipient: &'a Address,
+    token: &'a Address,
+    total_amount: i128,
+    start_time: u64,
+    end_time: u64,
+    cliff_time: u64,
+}
+
+impl CreationFields<'_> {
+    fn validate(
+        &self,
+        env: &Env,
+        now: u64,
+        participant_rules: ParticipantRules,
+    ) -> Result<(), StreamError> {
+        reject_contract_address(env, &[self.sender, self.recipient, self.token])?;
+        if (participant_rules.reject_token_as_sender && self.token == self.sender)
+            || (participant_rules.reject_recipient_as_sender && self.recipient == self.sender)
+            || (participant_rules.reject_recipient_as_token && self.recipient == self.token)
+        {
+            return Err(StreamError::InvalidParticipant);
+        }
+        if self.total_amount <= 0 {
+            return Err(StreamError::InvalidAmount);
+        }
+        if self.total_amount > MAX_AMOUNT {
+            return Err(StreamError::AmountTooLarge);
+        }
+        if self.start_time >= self.end_time {
+            return Err(StreamError::InvalidTimeRange);
+        }
+        if self.cliff_time < self.start_time || self.cliff_time > self.end_time {
+            return Err(StreamError::InvalidCliff);
+        }
+        if self.end_time <= now {
+            return Err(StreamError::StreamWindowInPast);
+        }
+        Ok(())
+    }
+}
 
 /// Validate a single stream request, pull the deposit, and persist the record.
 ///
@@ -35,29 +102,17 @@ pub(super) fn create_stream(
         }
     }
 
-    let this = env.current_contract_address();
-    if sender == this || recipient == this || token == this {
-        return Err(StreamError::InvalidParticipant);
-    }
-
-    if total_amount <= 0 {
-        return Err(StreamError::InvalidAmount);
-    }
-    if total_amount > MAX_AMOUNT {
-        return Err(StreamError::AmountTooLarge);
-    }
-
-    if start_time >= end_time {
-        return Err(StreamError::InvalidTimeRange);
-    }
-    if cliff_time < start_time || cliff_time > end_time {
-        return Err(StreamError::InvalidCliff);
-    }
-
     let created_at = env.ledger().timestamp();
-    if end_time <= created_at {
-        return Err(StreamError::StreamWindowInPast);
+    CreationFields {
+        sender: &sender,
+        recipient: &recipient,
+        token: &token,
+        total_amount,
+        start_time,
+        end_time,
+        cliff_time,
     }
+    .validate(env, created_at, ParticipantRules::SINGLE_STREAM)?;
 
     let id = storage::stream_count(env);
     let next_id = id.checked_add(1).ok_or(StreamError::StreamCountExhausted)?;
@@ -105,36 +160,25 @@ pub(super) fn create_streams(
         return Err(StreamError::BatchTooLarge);
     }
 
-    let this = env.current_contract_address();
-    if sender == this || token == this || token == sender {
-        return Err(StreamError::InvalidParticipant);
-    }
-
     let now = env.ledger().timestamp();
     for entry in entries.iter() {
         if entry.reference.len() > MAX_REFERENCE_LENGTH {
             return Err(StreamError::ReferenceTooLong);
         }
-        if entry.recipient == this || entry.recipient == token || entry.recipient == sender {
-            return Err(StreamError::InvalidParticipant);
+        CreationFields {
+            sender: &sender,
+            recipient: &entry.recipient,
+            token: &token,
+            total_amount: entry.total_amount,
+            start_time: entry.start_time,
+            end_time: entry.end_time,
+            cliff_time: entry.cliff_time,
         }
-        if entry.total_amount <= 0 {
-            return Err(StreamError::InvalidAmount);
-        }
-        if entry.total_amount > MAX_AMOUNT {
-            return Err(StreamError::AmountTooLarge);
-        }
-        if entry.start_time >= entry.end_time {
-            return Err(StreamError::InvalidTimeRange);
-        }
-        if entry.cliff_time < entry.start_time || entry.cliff_time > entry.end_time {
-            return Err(StreamError::InvalidCliff);
-        }
-        if entry.end_time <= now {
-            return Err(StreamError::StreamWindowInPast);
-        }
+        .validate(env, now, ParticipantRules::BATCH_STREAM)?;
     }
 
+    // Combined amount. This runs only after every entry is valid, so an entry
+    // error wins when both an invalid entry and an oversized total apply.
     let mut total: i128 = 0;
     for entry in entries.iter() {
         total = total

@@ -6,6 +6,8 @@ use crate::error::StreamError;
 use crate::events;
 use crate::storage;
 
+use super::reject_contract_address;
+
 /// Transfer the right to receive a stream to `new_recipient`.
 pub(super) fn transfer_recipient(
     env: &Env,
@@ -15,7 +17,8 @@ pub(super) fn transfer_recipient(
     let mut stream = storage::get_stream_readonly(env, id).ok_or(StreamError::StreamNotFound)?;
     stream.recipient.require_auth();
 
-    if new_recipient == env.current_contract_address() || new_recipient == stream.recipient {
+    reject_contract_address(env, &[&new_recipient])?;
+    if new_recipient == stream.recipient {
         return Err(StreamError::InvalidParticipant);
     }
 

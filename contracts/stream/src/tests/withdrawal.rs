@@ -115,6 +115,65 @@ fn withdraw_many_pays_streams_in_order_with_one_transfer_per_stream() {
 }
 
 #[test]
+fn withdraw_many_pays_mixed_tokens_and_repeated_token_streams_in_order() {
+    let t = StreamTest::setup(3_000);
+    let second_issuer = Address::generate(&t.env);
+    let second_sac = t
+        .env
+        .register_stellar_asset_contract_v2(second_issuer);
+    let second_token_address = second_sac.address();
+    let second_token = token::TokenClient::new(&t.env, &second_token_address);
+    let second_token_admin = token::StellarAssetClient::new(&t.env, &second_token_address);
+    second_token_admin.mint(&t.sender, &900);
+    t.set_time(100);
+
+    let first_token_a = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+    );
+    let second_token_stream = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &second_token_address,
+        &900,
+        &100,
+        &1_100,
+        &100,
+    );
+    let first_token_b = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+    );
+
+    t.set_time(600);
+    let amounts = t.contract.withdraw_many(&soroban_sdk::vec![
+        &t.env,
+        first_token_a,
+        second_token_stream,
+        first_token_b
+    ]);
+
+    assert_eq!(amounts, soroban_sdk::vec![&t.env, 500, 450, 500]);
+    assert_eq!(t.token.balance(&t.recipient), 1_000);
+    assert_eq!(second_token.balance(&t.recipient), 450);
+    assert_eq!(t.token.balance(&t.contract.address), 1_000);
+    assert_eq!(second_token.balance(&t.contract.address), 450);
+    assert_eq!(t.contract.get_stream(&first_token_a).withdrawn, 500);
+    assert_eq!(t.contract.get_stream(&second_token_stream).withdrawn, 450);
+    assert_eq!(t.contract.get_stream(&first_token_b).withdrawn, 500);
+}
+
+#[test]
 fn withdraw_many_pays_duplicated_id_only_once() {
     let t = StreamTest::setup(3_000);
     t.set_time(100);
@@ -142,6 +201,81 @@ fn withdraw_many_pays_duplicated_id_only_once() {
             t.contract.address.clone(),
         ]
     );
+}
+
+/// A top-up raises the retroactively vested amount before both streams are
+/// withdrawn in a single batch.
+#[test]
+fn withdraw_many_after_topup_pays_updated_amounts_and_emits_events_in_order() {
+    use crate::events::Withdrawn;
+    use soroban_sdk::{vec, xdr, Event};
+
+    let t = StreamTest::setup(5_000);
+    t.set_time(100);
+    let first_recipient = Address::generate(&t.env);
+    let second_recipient = Address::generate(&t.env);
+    let first = t.contract.create_stream(
+        &t.sender,
+        &first_recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+    );
+    let second = t.contract.create_stream(
+        &t.sender,
+        &second_recipient,
+        &t.token_address,
+        &2_000,
+        &100,
+        &1_100,
+        &100,
+    );
+
+    t.set_time(600);
+    t.contract.topup_stream(&first, &1_000);
+    let amounts = t.contract.withdraw_many(&vec![&t.env, first, second]);
+
+    assert_eq!(amounts, vec![&t.env, 1_000, 1_000]);
+    assert_eq!(t.token.balance(&first_recipient), 1_000);
+    assert_eq!(t.token.balance(&second_recipient), 1_000);
+    assert_eq!(t.token.balance(&t.contract.address), 2_000);
+    assert_eq!(t.contract.get_stream(&first).withdrawn, 1_000);
+    assert_eq!(t.contract.get_stream(&second).withdrawn, 1_000);
+
+    let expected = [
+        Withdrawn {
+            recipient: first_recipient.clone(),
+            id: first,
+            amount: 1_000,
+            destination: first_recipient.clone(),
+        }
+        .to_xdr(&t.env, &t.contract.address),
+        Withdrawn {
+            recipient: second_recipient.clone(),
+            id: second,
+            amount: 1_000,
+            destination: second_recipient.clone(),
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    ];
+    let body = |event: &xdr::ContractEvent| {
+        let xdr::ContractEventBody::V0(body) = &event.body;
+        (body.topics.clone(), body.data.clone())
+    };
+    let contract_id = expected[0].contract_id.clone();
+    let published: std::vec::Vec<_> = t
+        .env
+        .events()
+        .all()
+        .events()
+        .iter()
+        .filter(|event| event.contract_id == contract_id)
+        .map(body)
+        .collect();
+    let expected: std::vec::Vec<_> = expected.iter().map(body).collect();
+    assert_eq!(published, expected);
 }
 
 #[test]
@@ -1694,4 +1828,84 @@ fn withdraw_to_destination_equals_token_contract_succeeds_and_emits_event() {
     assert_eq!(t.token.balance(&t.contract.address), 700);
     assert_eq!(t.contract.get_stream(&id).withdrawn, 300);
     assert_eq!(t.contract.withdrawable(&id), 200);
+}
+
+/// `withdraw_many` publishes one `Withdrawn` event per paid stream, in input
+/// order, with the recipient as destination, and none for a stream that has
+/// nothing to pay.
+#[test]
+fn withdraw_many_emits_one_withdrawn_event_per_paid_stream_in_order() {
+    use soroban_sdk::{vec, xdr, Event};
+
+    use crate::events::Withdrawn;
+
+    let t = StreamTest::setup(3_000);
+    t.set_time(100);
+    let first_recipient = Address::generate(&t.env);
+    let second_recipient = Address::generate(&t.env);
+    let first = t.contract.create_stream(
+        &t.sender,
+        &first_recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+    );
+    // Starts after the batch runs, so it has nothing to pay.
+    let idle = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &2_000,
+        &3_000,
+        &2_000,
+    );
+    let last = t.contract.create_stream(
+        &t.sender,
+        &second_recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+    );
+
+    t.set_time(600);
+    let amounts = t.contract.withdraw_many(&vec![&t.env, first, idle, last]);
+    assert_eq!(amounts, vec![&t.env, 500, 0, 500]);
+
+    let expected = [
+        Withdrawn {
+            recipient: first_recipient.clone(),
+            id: first,
+            amount: 500,
+            destination: first_recipient.clone(),
+        }
+        .to_xdr(&t.env, &t.contract.address),
+        Withdrawn {
+            recipient: second_recipient.clone(),
+            id: last,
+            amount: 500,
+            destination: second_recipient.clone(),
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    ];
+    let body = |event: &xdr::ContractEvent| {
+        let xdr::ContractEventBody::V0(body) = &event.body;
+        (body.topics.clone(), body.data.clone())
+    };
+    let contract_id = expected[0].contract_id.clone();
+    let published: std::vec::Vec<_> = t
+        .env
+        .events()
+        .all()
+        .events()
+        .iter()
+        .filter(|event| event.contract_id == contract_id)
+        .map(body)
+        .collect();
+    let expected: std::vec::Vec<_> = expected.iter().map(body).collect();
+    assert_eq!(published, expected);
 }

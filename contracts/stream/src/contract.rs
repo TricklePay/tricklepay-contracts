@@ -173,9 +173,12 @@ impl StreamContract {
     ///    [`crate::MAX_REFERENCE_LENGTH`]), participant addresses (the recipient
     ///    must differ from the sender and be neither this contract's address
     ///    nor the token), then amount, schedule, cliff, and future end time,
-    ///    using the same rules as `create_stream`.
-    /// 5. **Combined amount** — [`StreamError::AmountTooLarge`] if summing the
-    ///    entries overflows `i128` or exceeds [`crate::MAX_AMOUNT`].
+    ///    using the same rules as `create_stream`. Every entry is checked
+    ///    before the combined amount is considered, so an entry error takes
+    ///    precedence when both apply.
+    /// 5. **Combined amount** — only after every entry is valid,
+    ///    [`StreamError::AmountTooLarge`] if summing the entries overflows
+    ///    `i128` or exceeds [`crate::MAX_AMOUNT`].
     /// 6. **Capacity** — [`StreamError::StreamCountExhausted`] if the id counter
     ///    cannot allocate every entry without overflowing `u64`.
     ///
@@ -312,9 +315,7 @@ impl StreamContract {
             if amount <= 0 {
                 return Err(StreamError::InvalidAmount);
             }
-            if destination == env.current_contract_address() {
-                return Err(StreamError::InvalidParticipant);
-            }
+            reject_contract_address(&env, &[&destination])?;
             if amount > available {
                 return Err(StreamError::InsufficientBalance);
             }
@@ -569,4 +570,16 @@ impl StreamContract {
     pub fn max_amount(_env: Env) -> i128 {
         views::max_amount()
     }
+}
+
+/// Reject any participant equal to this contract's own address.
+fn reject_contract_address(env: &Env, participants: &[&Address]) -> Result<(), StreamError> {
+    let contract_address = env.current_contract_address();
+    if participants
+        .iter()
+        .any(|participant| **participant == contract_address)
+    {
+        return Err(StreamError::InvalidParticipant);
+    }
+    Ok(())
 }

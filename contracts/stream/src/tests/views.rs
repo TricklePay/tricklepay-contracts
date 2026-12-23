@@ -293,6 +293,37 @@ fn remaining_time_uses_ledger_time_and_returns_zero_when_complete_or_cancelled()
 }
 
 #[test]
+fn remaining_time_counts_down_to_end_across_cliff_and_topup() {
+    let t = StreamTest::setup(1_500);
+    let start = 200;
+    let cliff = 500;
+    let end = 1_200;
+    t.set_time(100);
+    let id = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &start,
+        &end,
+        &cliff,
+    );
+
+    assert_eq!(t.contract.status(&id), StreamStatus::Pending);
+    assert_eq!(t.contract.remaining_time(&id), 1_100);
+
+    t.set_time(cliff - 1);
+    assert_eq!(t.contract.remaining_time(&id), 701);
+    t.set_time(cliff);
+    let at_cliff = t.contract.remaining_time(&id);
+    assert_eq!(at_cliff, 700);
+
+    t.contract.topup_stream(&id, &500);
+    assert_eq!(t.contract.get_stream(&id).total_amount, 1_500);
+    assert_eq!(t.contract.remaining_time(&id), at_cliff);
+}
+
+#[test]
 fn stream_exists_reports_existing_unknown_cancelled_and_completed_streams() {
     let t = StreamTest::setup(1_000);
     t.set_time(100);
@@ -993,4 +1024,75 @@ proptest! {
             late
         );
     }
+
+    /// Issue #818 — within an active schedule, remaining time and elapsed time
+    /// partition the stream duration. Cover values near u64::MAX as well as
+    /// ordinary schedules.
+    #[test]
+    fn remaining_time_plus_elapsed_time_equals_duration(
+        start in prop_oneof![Just(0u64), Just(u64::MAX - 100_000), Just(u64::MAX), 0u64..=u64::MAX],
+        duration in 1u64..=100_000u64,
+        offset in 0u64..=100_000u64,
+    ) {
+        prop_assume!(duration <= u64::MAX - start);
+        prop_assume!(offset <= duration);
+
+        let end = start + duration;
+        let now = start + offset;
+
+        let t = StreamTest::setup(1_000);
+        t.set_time(0);
+        let id = t.contract.create_stream(
+            &t.sender,
+            &t.recipient,
+            &t.token_address,
+            &1_000,
+            &start,
+            &end,
+            &start,
+        );
+
+        t.set_time(now);
+        let remaining = t.contract.remaining_time(&id);
+        let elapsed = now - start;
+        prop_assert_eq!(remaining + elapsed, duration);
+
+        t.set_time(end);
+        prop_assert_eq!(t.contract.remaining_time(&id), 0);
+        if end < u64::MAX {
+            t.set_time(end + 1);
+            prop_assert_eq!(t.contract.remaining_time(&id), 0);
+        }
+
+        if now < end {
+            t.set_time(now);
+            t.contract.cancel(&id);
+            prop_assert_eq!(t.contract.remaining_time(&id), 0);
+        }
+    }
+}
+
+/// An empty id list is an empty result for `withdrawable_many`: no error.
+#[test]
+fn withdrawable_many_with_no_ids_returns_an_empty_result() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+
+    let amounts = t.contract.withdrawable_many(&Vec::<u64>::new(&t.env));
+
+    assert_eq!(amounts, Vec::<i128>::new(&t.env));
+}
+
+/// An empty id list is an error for `withdraw_many`: with no payout the call
+/// returns `NothingToWithdraw`, like any other batch that pays nothing.
+#[test]
+fn withdraw_many_with_no_ids_is_a_nothing_to_withdraw_error() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+    t.open_default_stream(1_000);
+
+    assert_eq!(
+        t.contract.try_withdraw_many(&Vec::<u64>::new(&t.env)),
+        Err(Ok(StreamError::NothingToWithdraw))
+    );
 }

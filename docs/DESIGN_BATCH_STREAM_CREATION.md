@@ -53,15 +53,17 @@ Perform checks in this order, before any token transfer or storage write:
    ceiling, then time range, cliff range, and future end time, using the same
    rules as `create_stream`. An entry whose reference is too long rejects the
    whole batch with `ReferenceTooLong`.
-5. Sum amounts with checked arithmetic. Reject overflow or a combined amount
-   above `MAX_AMOUNT`, which also keeps the single token transfer within the
-   supported amount ceiling.
+5. Only after every entry passes, sum amounts with checked arithmetic. Reject
+   overflow or a combined amount above `MAX_AMOUNT`, which also keeps the
+   single token transfer within the supported amount ceiling.
 6. Check that the stream id counter can allocate all entries without
    overflowing `u64`.
 
-The first failing check determines the returned error. **Any invalid entry
-rejects the entire batch**: no ids are consumed, no streams are written, no
-token transfer occurs, and no stream events are emitted. A token-transfer
+The first failing check determines the returned error. Entry validation runs
+before the combined amount is checked, so an invalid entry reports its entry
+error even when the batch total would also exceed `MAX_AMOUNT`. **Any invalid
+entry rejects the entire batch**: no ids are consumed, no streams are written,
+no token transfer occurs, and no stream events are emitted. A token-transfer
 failure likewise fails the transaction before stream writes; Soroban
 transaction atomicity rolls back any effects if a later operation fails.
 
@@ -86,6 +88,18 @@ proposal:
 - Each `Created` event is published immediately after its stream is stored,
   and the stream counter is updated after the loop. This produces the same
   final storage state and event order described above.
+
+## Decisions
+
+- **No batch summary event.** `create_streams` keeps one `Created` event per
+  entry and adds no batch event. All streams from one call share a transaction
+  hash, which is enough for an indexer to group a payroll run without another
+  event payload or ABI surface. The existing `create_streams` budget test
+  measures the full batch cost with no extra event.
+- **Entry errors take precedence.** Every entry is validated in input order
+  before the combined amount is summed, so an invalid entry wins even when the
+  total would also exceed `MAX_AMOUNT`. This keeps the error order
+  deterministic and specific; no behavior change is made to the current order.
 
 ## Fees and resource use
 
