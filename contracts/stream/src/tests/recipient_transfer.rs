@@ -87,7 +87,9 @@ fn custom_account_recipient_can_authorize_transfer() {
     let auths = t.env.auths();
     assert_eq!(auths.len(), 1);
     assert!(
-        auths.iter().any(|(address, _)| address == &custom_recipient),
+        auths
+            .iter()
+            .any(|(address, _)| address == &custom_recipient),
         "the current custom-account recipient must authorize this transfer call"
     );
     assert_eq!(t.contract.get_stream(&id).recipient, new_recipient);
