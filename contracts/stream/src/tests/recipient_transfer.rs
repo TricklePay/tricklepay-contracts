@@ -76,15 +76,6 @@ fn custom_account_recipient_can_authorize_transfer() {
 
     t.contract.transfer_recipient(&id, &new_recipient);
 
-    let auths = t.env.auths();
-    assert_eq!(t.contract.get_stream(&id).recipient, new_recipient);
-    assert_eq!(auths.len(), 1);
-    assert!(
-        auths
-            .iter()
-            .any(|(address, _)| address == &custom_recipient),
-        "the current custom-account recipient must authorize this transfer call"
-    );
     t.assert_latest_stream_event_topics(
         RecipientTransferred {
             old_recipient: custom_recipient.clone(),
@@ -92,6 +83,14 @@ fn custom_account_recipient_can_authorize_transfer() {
             stream_id: id.clone(),
         }
         .to_xdr(&t.env, &t.contract.address),
+    );
+    let auths = t.env.auths();
+    assert_eq!(auths.len(), 1);
+    assert!(
+        auths
+            .iter()
+            .any(|(address, _)| address == &custom_recipient),
+        "the current custom-account recipient must authorize this transfer call"
     );
     assert_eq!(t.contract.get_stream(&id).recipient, new_recipient);
 }

@@ -64,7 +64,6 @@ mod events;
 pub mod status;
 mod storage;
 mod types;
-#[allow(missing_docs)]
 pub mod vesting;
 
 #[cfg(test)]

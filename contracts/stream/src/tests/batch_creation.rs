@@ -304,11 +304,6 @@ fn create_streams_batch_of_ten_can_be_paid_withdraw_many() {
         assert_eq!(amount, 100);
     }
 
-    for recipient in recipients.iter() {
-        assert_eq!(t.token.balance(&recipient), 100);
-    }
-    assert_eq!(t.token.balance(&t.contract.address), 0);
-
     let publishers = t.event_publishers();
     assert_eq!(publishers.len(), 20);
     for index in 0..10 {
@@ -318,6 +313,11 @@ fn create_streams_batch_of_ten_can_be_paid_withdraw_many() {
             Some(t.contract.address.clone())
         );
     }
+
+    for recipient in recipients.iter() {
+        assert_eq!(t.token.balance(&recipient), 100);
+    }
+    assert_eq!(t.token.balance(&t.contract.address), 0);
 }
 
 /// The batch works at exactly `MAX_BATCH_SIZE` entries, allocating ids
