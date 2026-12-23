@@ -266,7 +266,7 @@ fn create_streams_emits_created_after_the_funding_transfer() {
 /// Failed batch funding publishes neither token nor stream events.
 #[test]
 fn create_streams_with_failed_funding_publishes_no_events() {
-    let t = StreamTest::setup(1);
+    let t = StreamTest::setup(2);
     t.set_time(START);
     let entries = single(&t.env, entry(t.recipient.clone(), 2, START, END, START));
 
