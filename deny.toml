@@ -34,6 +34,8 @@ ignore = [
     "RUSTSEC-2026-0580",
     "RUSTSEC-2026-0581",
     "RUSTSEC-2026-0582",
+    # Test-host only: curve25519-dalek AVX-512 backend advisory.
+    "RUSTSEC-2026-0620",
     # spin 0.9.8 is yanked but required by soroban-wasmi -> soroban-env-host.
     "spin@0.9.8",
 ]
