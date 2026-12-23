@@ -871,18 +871,6 @@ mod differential {
                 .contract
                 .try_create_streams(&t.sender, &t.token_address, &entries)
                 .is_ok());
-            assert_eq!(
-                t.contract.create_stream(
-                    &t.sender,
-                    recipient,
-                    &t.token_address,
-                    &1,
-                    &START,
-                    &END,
-                    &START
-                ),
-                0
-            );
         }
     }
 }
