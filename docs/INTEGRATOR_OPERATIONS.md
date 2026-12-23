@@ -365,7 +365,7 @@ Recomputing these values client-side costs virtually nothing, allows smooth real
 end_time, cliff_time, reference)` opens one stream and returns its id. It
 requires the sender's authorization and applies the same participant, amount,
 and schedule validation and token transfer as `create_stream`. See the
-[README entry-point example](../README.md#2-create_stream_with_reference) and
+[README entry-point example](../README.md) and
 the [Created event fields](../README.md#created).
 
 - **Limits:** `reference` may contain at most `MAX_REFERENCE_LENGTH` (64) bytes.
