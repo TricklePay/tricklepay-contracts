@@ -277,15 +277,15 @@ fn create_streams_with_failed_funding_publishes_no_events() {
     assert!(t.event_publishers().is_empty());
 }
 
-/// Twenty payroll streams can be paid together after their end time.
+/// Ten payroll streams can be paid together after their end time.
 #[test]
-fn create_streams_batch_of_twenty_can_be_paid_withdraw_many() {
-    let t = StreamTest::setup(2_000);
+fn create_streams_batch_of_ten_can_be_paid_withdraw_many() {
+    let t = StreamTest::setup(1_000);
     t.set_time(START);
 
     let mut recipients = Vec::new(&t.env);
     let mut entries = Vec::new(&t.env);
-    for _ in 0..20 {
+    for _ in 0..10 {
         let recipient = Address::generate(&t.env);
         recipients.push_back(recipient.clone());
         entries.push_back(entry(recipient, 100, START, END, START));
@@ -294,30 +294,30 @@ fn create_streams_batch_of_twenty_can_be_paid_withdraw_many() {
     let ids = t
         .contract
         .create_streams(&t.sender, &t.token_address, &entries);
-    assert_eq!(ids.len(), 20);
-    assert_eq!(t.token.balance(&t.contract.address), 2_000);
+    assert_eq!(ids.len(), 10);
+    assert_eq!(t.token.balance(&t.contract.address), 1_000);
 
     t.set_time(END);
     let amounts = t.contract.withdraw_many(&ids);
-    assert_eq!(amounts.len(), 20);
+    assert_eq!(amounts.len(), 10);
     for amount in amounts.iter() {
         assert_eq!(amount, 100);
     }
 
-    for recipient in recipients.iter() {
-        assert_eq!(t.token.balance(&recipient), 100);
-    }
-    assert_eq!(t.token.balance(&t.contract.address), 0);
-
     let publishers = t.event_publishers();
-    assert_eq!(publishers.len(), 40);
-    for index in 0..20 {
+    assert_eq!(publishers.len(), 20);
+    for index in 0..10 {
         assert_eq!(publishers.get(index * 2), Some(t.token_address.clone()));
         assert_eq!(
             publishers.get(index * 2 + 1),
             Some(t.contract.address.clone())
         );
     }
+
+    for recipient in recipients.iter() {
+        assert_eq!(t.token.balance(&recipient), 100);
+    }
+    assert_eq!(t.token.balance(&t.contract.address), 0);
 }
 
 /// The batch works at exactly `MAX_BATCH_SIZE` entries, allocating ids

@@ -233,15 +233,6 @@ fn withdraw_many_after_topup_pays_updated_amounts_and_emits_events_in_order() {
 
     t.set_time(600);
     t.contract.topup_stream(&first, &1_000);
-    let amounts = t.contract.withdraw_many(&vec![&t.env, first, second]);
-
-    assert_eq!(amounts, vec![&t.env, 1_000, 1_000]);
-    assert_eq!(t.token.balance(&first_recipient), 1_000);
-    assert_eq!(t.token.balance(&second_recipient), 1_000);
-    assert_eq!(t.token.balance(&t.contract.address), 2_000);
-    assert_eq!(t.contract.get_stream(&first).withdrawn, 1_000);
-    assert_eq!(t.contract.get_stream(&second).withdrawn, 1_000);
-
     let expected = [
         Withdrawn {
             recipient: first_recipient.clone(),
@@ -263,6 +254,7 @@ fn withdraw_many_after_topup_pays_updated_amounts_and_emits_events_in_order() {
         (body.topics.clone(), body.data.clone())
     };
     let contract_id = expected[0].contract_id.clone();
+    let amounts = t.contract.withdraw_many(&vec![&t.env, first, second]);
     let event_log = t.env.events().all();
     let published: std::vec::Vec<_> = event_log
         .events()
@@ -272,6 +264,13 @@ fn withdraw_many_after_topup_pays_updated_amounts_and_emits_events_in_order() {
         .collect();
     let expected: std::vec::Vec<_> = expected.iter().map(body).collect();
     assert_eq!(published, expected);
+
+    assert_eq!(amounts, vec![&t.env, 1_000, 1_000]);
+    assert_eq!(t.token.balance(&first_recipient), 1_000);
+    assert_eq!(t.token.balance(&second_recipient), 1_000);
+    assert_eq!(t.token.balance(&t.contract.address), 2_000);
+    assert_eq!(t.contract.get_stream(&first).withdrawn, 1_000);
+    assert_eq!(t.contract.get_stream(&second).withdrawn, 1_000);
 }
 
 #[test]

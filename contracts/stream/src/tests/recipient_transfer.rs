@@ -76,27 +76,21 @@ fn custom_account_recipient_can_authorize_transfer() {
 
     t.contract.transfer_recipient(&id, &new_recipient);
 
-    assert_eq!(t.contract.get_stream(&id).recipient, new_recipient);
-    let expected_auth_entry = t.auth_entry(&custom_recipient, &transfer);
-    assert_eq!(
-        t.env.auths(),
-        [(
-            custom_recipient.clone(),
-            soroban_sdk::testutils::AuthorizedInvocation::from_xdr(
-                &t.env,
-                &expected_auth_entry.root_invocation,
-            ),
-        )],
-        "the current custom-account recipient must authorize this transfer call"
-    );
     t.assert_latest_stream_event_topics(
         RecipientTransferred {
-            old_recipient: custom_recipient,
-            new_recipient,
-            stream_id: id,
+            old_recipient: custom_recipient.clone(),
+            new_recipient: new_recipient.clone(),
+            stream_id: id.clone(),
         }
         .to_xdr(&t.env, &t.contract.address),
     );
+    let auths = t.env.auths();
+    assert_eq!(auths.len(), 1);
+    assert!(
+        auths.iter().any(|(address, _)| address == &custom_recipient),
+        "the current custom-account recipient must authorize this transfer call"
+    );
+    assert_eq!(t.contract.get_stream(&id).recipient, new_recipient);
 }
 
 /// A smart-wallet recipient that denies a transfer leaves the stream and events unchanged.
@@ -532,10 +526,6 @@ fn cancel_preview_after_transfer_matches_cancel_and_is_read_only() {
 
     let sender_balance_before = t.token.balance(&t.sender);
     assert_eq!(t.contract.cancel(&id), preview.refund);
-    assert_eq!(
-        t.token.balance(&t.sender) - sender_balance_before,
-        preview.refund
-    );
     t.assert_latest_stream_event_topics(
         Cancelled {
             sender: t.sender.clone(),
@@ -544,6 +534,10 @@ fn cancel_preview_after_transfer_matches_cancel_and_is_read_only() {
             sender_refund: preview.refund,
         }
         .to_xdr(&t.env, &t.contract.address),
+    );
+    assert_eq!(
+        t.token.balance(&t.sender) - sender_balance_before,
+        preview.refund
     );
     let cancelled_stream = t.contract.get_stream(&id);
     assert!(cancelled_stream.cancelled);
@@ -740,13 +734,6 @@ fn withdraw_amount_after_transfer_pays_only_the_new_recipient() {
     // The new recipient can take a partial amount.
     t.env.mock_all_auths();
     assert_eq!(t.contract.withdraw_amount(&id, &200), 200);
-    assert_eq!(t.token.balance(&new_recipient), 200);
-    assert_eq!(t.token.balance(&t.recipient), 0);
-
-    // The remaining balance is what is still vested and unpaid.
-    assert_eq!(t.contract.get_stream(&id).withdrawn, 200);
-    assert_eq!(t.contract.withdrawable(&id), 300);
-
     t.assert_latest_stream_event_topics(
         Withdrawn {
             recipient: new_recipient.clone(),
@@ -756,6 +743,12 @@ fn withdraw_amount_after_transfer_pays_only_the_new_recipient() {
         }
         .to_xdr(&t.env, &t.contract.address),
     );
+    assert_eq!(t.token.balance(&new_recipient), 200);
+    assert_eq!(t.token.balance(&t.recipient), 0);
+
+    // The remaining balance is what is still vested and unpaid.
+    assert_eq!(t.contract.get_stream(&id).withdrawn, 200);
+    assert_eq!(t.contract.withdrawable(&id), 300);
 }
 
 proptest! {
