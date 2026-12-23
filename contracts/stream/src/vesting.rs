@@ -85,6 +85,7 @@ pub fn withdrawable_amount(vested: i128, withdrawn: i128) -> i128 {
 }
 
 /// How a cancelled stream's escrow is divided between the two parties.
+#[allow(missing_docs)]
 #[soroban_sdk::contracttype]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settlement {
