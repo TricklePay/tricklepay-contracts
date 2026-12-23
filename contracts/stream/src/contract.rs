@@ -193,14 +193,15 @@ impl StreamContract {
     /// 1. **Authorization** — `sender` must authorize the call.
     /// 2. **Batch shape** — empty or oversized batches are rejected.
     /// 3. **Shared participants** — [`StreamError::InvalidParticipant`] if
-    ///    `sender` or `token` is this contract's own address, or if `token` is
-    ///    the `sender`.
-    /// 4. **Entries, in input order** — participant addresses (the recipient
-    ///    must differ from the sender and be neither this contract's address
-    ///    nor the token), then amount, schedule, cliff, and future end time,
-    ///    using the same rules as `create_stream`. Every entry is checked
-    ///    before the combined amount is considered, so an entry error takes
-    ///    precedence when both apply.
+    ///    `sender` or `token` is this contract's own address.
+    /// 4. **Entries, in input order** — [`StreamError::InvalidParticipant`] if
+    ///    the entry's `recipient` is this contract's own address, then amount,
+    ///    schedule, cliff, and future end time, using the same rules as
+    ///    [`Self::create_stream`]. Self-streams (`recipient == sender`) and
+    ///    token contracts acting as `sender` or `recipient` are allowed, just
+    ///    as in `create_stream`. Every entry is checked before the combined
+    ///    amount is considered, so an entry error takes precedence when both
+    ///    apply.
     /// 5. **Combined amount** — only after every entry is valid,
     ///    [`StreamError::AmountTooLarge`] if summing the entries overflows
     ///    `i128` or exceeds [`MAX_AMOUNT`].
@@ -228,10 +229,11 @@ impl StreamContract {
             return Err(StreamError::BatchTooLarge);
         }
 
-        // 2. Every entry, in input order. Batch rules additionally reject a
-        //    recipient equal to the sender or token, and a token equal to the
-        //    sender. A batch is accepted only if all of its entries are valid,
-        //    so a single failure rejects the lot.
+        // 2. Every entry, in input order. Batch creation applies the same
+        //    participant rules as `create_stream`: self-streams and token
+        //    contracts as participants are allowed. A batch is accepted only
+        //    if all of its entries are valid, so a single failure rejects the
+        //    lot.
         let now = env.ledger().timestamp();
         for entry in entries.iter() {
             CreationFields {
@@ -564,6 +566,12 @@ impl StreamContract {
     /// frozen at the vested amount and the unvested remainder is refunded to
     /// the sender.
     ///
+    /// Cancellation rewrites the stored record in place: `total_amount` becomes
+    /// the vested amount at `now`, `start_time` and `cliff_time` are clamped to
+    /// `min(original, now)`, `end_time` becomes `now`, and `cancelled` becomes
+    /// `true`. The original schedule remains in the `Created` and `ToppedUp`
+    /// events.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -848,7 +856,7 @@ impl StreamContract {
     }
 }
 
-/// Participant rules that differ between single and batch stream creation.
+/// Participant rules applied to stream creation entry points.
 #[derive(Clone, Copy)]
 struct ParticipantRules {
     reject_token_as_sender: bool,
@@ -863,11 +871,10 @@ impl ParticipantRules {
         reject_recipient_as_token: false,
     };
 
-    const BATCH_STREAM: Self = Self {
-        reject_token_as_sender: true,
-        reject_recipient_as_sender: true,
-        reject_recipient_as_token: true,
-    };
+    /// Batch creation matches `create_stream`: only the stream contract's own
+    /// address is rejected, so self-streams and token contracts as
+    /// participants are allowed.
+    const BATCH_STREAM: Self = Self::SINGLE_STREAM;
 }
 
 /// Fields and ordering shared by every stream creation entry point.

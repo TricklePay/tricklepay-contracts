@@ -45,11 +45,13 @@ Perform checks in this order, before any token transfer or storage write:
 2. Reject an empty batch with `EmptyBatch`, or a batch larger than 20 with
    `BatchTooLarge`.
 3. Validate shared participants: `sender` and `token` must not be this
-   contract's address, and the token cannot be the sender.
-4. In input order, validate each entry's participant addresses (recipient
-   differs from sender and neither address is this contract or the token),
-   positive amount and `MAX_AMOUNT` ceiling, then time range, cliff range,
-   and future end time, using the same rules as `create_stream`.
+   contract's address.
+4. In input order, validate each entry's recipient (it must not be this
+   contract's address), positive amount and `MAX_AMOUNT` ceiling, then time
+   range, cliff range, and future end time, using the same rules as
+   `create_stream`. Self-streams (`recipient == sender`) and token contracts
+   acting as participants are allowed, matching `create_stream` and the
+   Self-Streams Are Allowed ADR.
 5. Only after every entry passes, sum amounts with checked arithmetic. Reject
    overflow or a combined amount above `MAX_AMOUNT`, which also keeps the
    single token transfer within the supported amount ceiling.
