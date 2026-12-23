@@ -208,8 +208,8 @@ impl StreamContract {
     ///    cannot allocate every entry without overflowing `u64`.
     ///
     /// After validation the combined amount is transferred once from `sender`
-    /// to the contract, then each stream is stored and one existing
-    /// [`events::Created`] event is published per stream in input order. There
+    /// to the contract, then each stream is stored and one existing `Created`
+    /// event is published per stream in input order. There
     /// is no separate batch event.
     pub fn create_streams(
         env: Env,

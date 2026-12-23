@@ -10,20 +10,14 @@ fn storage_ttl_table_covers_public_contract_entry_points() {
     let documented: std::collections::BTreeSet<String> = STORAGE_DOC
         .lines()
         .filter_map(|line| {
-            let table_line = line
-                .trim_start()
-                .strip_prefix("//!")
-                .unwrap_or(line)
-                .trim();
+            let table_line = line.trim_start().strip_prefix("//!").unwrap_or(line).trim();
             let mut columns = table_line.split('|').map(str::trim);
             if columns.next() != Some("") {
                 return None;
             }
             columns.next().and_then(|function| {
                 let function = function.trim_matches('`');
-                (!function.is_empty()
-                    && function != "Function"
-                    && !function.contains("----"))
+                (!function.is_empty() && function != "Function" && !function.contains("----"))
                     .then(|| function.to_string())
             })
         })
