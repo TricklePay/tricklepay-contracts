@@ -280,7 +280,7 @@ fn create_streams_with_failed_funding_publishes_no_events() {
 /// Ten payroll streams can be paid together after their end time.
 #[test]
 fn create_streams_batch_of_ten_can_be_paid_withdraw_many() {
-    let t = StreamTest::setup(2_000);
+    let t = StreamTest::setup(1_000);
     t.set_time(START);
 
     let mut recipients = Vec::new(&t.env);
@@ -295,7 +295,7 @@ fn create_streams_batch_of_ten_can_be_paid_withdraw_many() {
         .contract
         .create_streams(&t.sender, &t.token_address, &entries);
     assert_eq!(ids.len(), 10);
-    assert_eq!(t.token.balance(&t.contract.address), 2_000);
+    assert_eq!(t.token.balance(&t.contract.address), 1_000);
 
     t.set_time(END);
     let amounts = t.contract.withdraw_many(&ids);

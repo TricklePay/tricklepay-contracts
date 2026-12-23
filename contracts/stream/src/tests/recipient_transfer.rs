@@ -87,12 +87,13 @@ fn custom_account_recipient_can_authorize_transfer() {
     );
     t.assert_latest_stream_event_topics(
         RecipientTransferred {
-            old_recipient: custom_recipient,
-            new_recipient,
-            stream_id: id,
+            old_recipient: custom_recipient.clone(),
+            new_recipient: new_recipient.clone(),
+            stream_id: id.clone(),
         }
         .to_xdr(&t.env, &t.contract.address),
     );
+    assert_eq!(t.contract.get_stream(&id).recipient, new_recipient);
 }
 
 /// A smart-wallet recipient that denies a transfer leaves the stream and events unchanged.
