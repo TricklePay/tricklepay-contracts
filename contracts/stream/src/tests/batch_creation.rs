@@ -5,6 +5,7 @@ use soroban_sdk::{
     vec, Address, Bytes, Env, Event, Vec,
 };
 
+use crate::contract::{StreamContract, StreamContractClient};
 use crate::events::Created;
 use crate::{StreamError, StreamInput, MAX_AMOUNT, MAX_BATCH_SIZE};
 
@@ -261,8 +262,8 @@ fn create_streams_with_0_and_18_decimal_tokens_uses_base_units() {
     token_0.mint(&t.sender, &total_0);
     let entries_0 = vec![
         &t.env,
-        entry(t.recipient.clone(), amounts_0[0], START, END, START),
-        entry(Address::generate(&t.env), amounts_0[1], START, END, START),
+        entry(&t.env, t.recipient.clone(), amounts_0[0], START, END, START),
+        entry(&t.env, Address::generate(&t.env), amounts_0[1], START, END, START),
     ];
     let ids_0 = t
         .contract
@@ -276,8 +277,8 @@ fn create_streams_with_0_and_18_decimal_tokens_uses_base_units() {
     token_18.mint(&t.sender, &total_18);
     let entries_18 = vec![
         &t.env,
-        entry(t.recipient.clone(), amounts_18[0], START, END, START),
-        entry(Address::generate(&t.env), amounts_18[1], START, END, START),
+        entry(&t.env, t.recipient.clone(), amounts_18[0], START, END, START),
+        entry(&t.env, Address::generate(&t.env), amounts_18[1], START, END, START),
     ];
     let ids_18 = t
         .contract
@@ -304,8 +305,8 @@ fn create_streams_with_0_and_18_decimal_tokens_uses_base_units() {
 
     let over_ceiling = vec![
         &t.env,
-        entry(t.recipient.clone(), MAX_AMOUNT, START, END, START),
-        entry(Address::generate(&t.env), 1, START, END, START),
+        entry(&t.env, t.recipient.clone(), MAX_AMOUNT, START, END, START),
+        entry(&t.env, Address::generate(&t.env), 1, START, END, START),
     ];
     assert_eq!(
         t.contract
@@ -388,18 +389,14 @@ fn create_streams_emits_ordered_created_events_with_matching_recipients() {
 fn create_streams_emits_created_after_the_funding_transfer() {
     let t = StreamTest::setup(2);
     t.set_time(START);
-    let entries = single(&t.env, entry(t.recipient.clone(), 2, START, END, START));
+    let entries = single(&t.env, entry(&t.env, t.recipient.clone(), 2, START, END, START));
 
     t.contract
         .create_streams(&t.sender, &t.token_address, &entries);
 
     assert_eq!(
         t.event_publishers(),
-        vec![
-            &t.env,
-            t.token_address.clone(),
-            t.contract.address.clone(),
-        ]
+        vec![&t.env, t.token_address.clone(), t.contract.address.clone(),]
     );
 }
 
@@ -408,7 +405,7 @@ fn create_streams_emits_created_after_the_funding_transfer() {
 fn create_streams_with_failed_funding_publishes_no_events() {
     let t = StreamTest::setup(1);
     t.set_time(START);
-    let entries = single(&t.env, entry(t.recipient.clone(), 2, START, END, START));
+    let entries = single(&t.env, entry(&t.env, t.recipient.clone(), 2, START, END, START));
 
     assert!(t
         .contract
@@ -428,7 +425,7 @@ fn create_streams_batch_of_twenty_can_be_paid_withdraw_many() {
     for _ in 0..20 {
         let recipient = Address::generate(&t.env);
         recipients.push_back(recipient.clone());
-        entries.push_back(entry(recipient, 100, START, END, START));
+        entries.push_back(entry(&t.env, recipient, 100, START, END, START));
     }
 
     let ids = t
@@ -608,57 +605,160 @@ fn create_streams_rejects_the_whole_batch_on_one_invalid_entry() {
     assert!(!t.contract.stream_exists(&0));
 }
 
-/// Per-entry participant rules: the recipient must differ from the sender and
-/// be neither this contract's address nor the token.
+/// Both creation entry points reject only the stream contract itself as a
+/// participant.
 #[test]
-fn create_streams_rejects_invalid_entry_participants() {
+fn create_streams_rejects_the_same_contract_participants_as_create_stream() {
     let t = StreamTest::setup(1_000);
     t.set_time(START);
 
-    let contract_address = t.contract.address.clone();
-    let token_address = t.token_address.clone();
-    let sender = t.sender.clone();
+    let recipient_entries = single(&t.env, entry(&t.env, t.recipient.clone(), 1_000, START, END, START));
 
-    for recipient in [contract_address, token_address, sender] {
-        let entries = single(&t.env, entry(&t.env, recipient, 1_000, START, END, START));
-        let result = t
-            .contract
-            .try_create_streams(&t.sender, &t.token_address, &entries);
-        assert_eq!(result, Err(Ok(StreamError::InvalidParticipant)));
-    }
+    let single_result = t.contract.try_create_stream(
+        &t.contract.address,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &START,
+        &END,
+        &START,
+    );
+    let batch_result =
+        t.contract
+            .try_create_streams(&t.contract.address, &t.token_address, &recipient_entries);
+    assert_eq!(single_result, Err(Ok(StreamError::InvalidParticipant)));
+    assert_eq!(batch_result, Err(Ok(StreamError::InvalidParticipant)));
+
+    let single_result = t.contract.try_create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.contract.address,
+        &1_000,
+        &START,
+        &END,
+        &START,
+    );
+    let batch_result =
+        t.contract
+            .try_create_streams(&t.sender, &t.contract.address, &recipient_entries);
+    assert_eq!(single_result, Err(Ok(StreamError::InvalidParticipant)));
+    assert_eq!(batch_result, Err(Ok(StreamError::InvalidParticipant)));
+
+    let contract_entries = single(
+        &t.env,
+        entry(&t.env, t.contract.address.clone(), 1_000, START, END, START),
+    );
+    let single_result = t.contract.try_create_stream(
+        &t.sender,
+        &t.contract.address,
+        &t.token_address,
+        &1_000,
+        &START,
+        &END,
+        &START,
+    );
+    let batch_result =
+        t.contract
+            .try_create_streams(&t.sender, &t.token_address, &contract_entries);
+    assert_eq!(single_result, Err(Ok(StreamError::InvalidParticipant)));
+    assert_eq!(batch_result, Err(Ok(StreamError::InvalidParticipant)));
 
     t.assert_nothing_happened(1_000);
 }
 
-/// Shared participant rules: neither the sender nor the token may be this
-/// contract's address, and the token may not be the sender.
+/// A self-stream is accepted by both creation entry points and produces the
+/// same stored record.
 #[test]
-fn create_streams_rejects_invalid_shared_participants() {
-    let t = StreamTest::setup(1_000);
+fn create_streams_accepts_self_stream_like_create_stream() {
+    let t = StreamTest::setup(2_000);
     t.set_time(START);
-    let contract_address = t.contract.address.clone();
 
+    let single_id = t.contract.create_stream(
+        &t.sender,
+        &t.sender,
+        &t.token_address,
+        &1_000,
+        &START,
+        &END,
+        &START,
+    );
+    let entries = single(&t.env, entry(&t.env, t.sender.clone(), 1_000, START, END, START));
+    let batch_ids = t
+        .contract
+        .create_streams(&t.sender, &t.token_address, &entries);
+
+    assert_eq!(single_id, 0);
+    assert_eq!(batch_ids.get(0), Some(1));
+    assert_eq!(t.contract.get_stream(&single_id), t.contract.get_stream(&1));
+    assert_eq!(t.contract.get_stream(&single_id).sender, t.sender);
+    assert_eq!(t.contract.get_stream(&single_id).recipient, t.sender);
+    assert_eq!(t.token.balance(&t.contract.address), 2_000);
+}
+
+/// A token contract may be the recipient through both creation entry points.
+#[test]
+fn create_streams_accepts_token_as_recipient_like_create_stream() {
+    let t = StreamTest::setup(2_000);
+    t.set_time(START);
+
+    let single_id = t.contract.create_stream(
+        &t.sender,
+        &t.token_address,
+        &t.token_address,
+        &1_000,
+        &START,
+        &END,
+        &START,
+    );
     let entries = single(
         &t.env,
-        entry(&t.env, t.recipient.clone(), 1_000, START, END, START),
+        entry(&t.env, t.token_address.clone(), 1_000, START, END, START),
     );
-
-    let result = t
+    let batch_ids = t
         .contract
-        .try_create_streams(&contract_address, &t.token_address, &entries);
-    assert_eq!(result, Err(Ok(StreamError::InvalidParticipant)));
+        .create_streams(&t.sender, &t.token_address, &entries);
 
-    let result = t
-        .contract
-        .try_create_streams(&t.sender, &contract_address, &entries);
-    assert_eq!(result, Err(Ok(StreamError::InvalidParticipant)));
+    assert_eq!(single_id, 0);
+    assert_eq!(batch_ids.get(0), Some(1));
+    assert_eq!(t.contract.get_stream(&single_id), t.contract.get_stream(&1));
+    assert_eq!(t.contract.get_stream(&single_id).recipient, t.token_address);
+    assert_eq!(t.token.balance(&t.contract.address), 2_000);
+}
 
-    let result = t
-        .contract
-        .try_create_streams(&t.sender, &t.sender, &entries);
-    assert_eq!(result, Err(Ok(StreamError::InvalidParticipant)));
+/// A token contract may be the sender through both creation entry points.
+#[test]
+fn create_streams_accepts_token_as_sender_like_create_stream() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(START);
 
-    t.assert_nothing_happened(1_000);
+    let contract_id = env.register(StreamContract, ());
+    let contract = StreamContractClient::new(&env, &contract_id);
+    let token_address = env.register(MockTokenWithDecimals, ());
+    let token = MockTokenWithDecimalsClient::new(&env, &token_address);
+    token.mint(&token_address, &2_000);
+    let recipient = Address::generate(&env);
+
+    let single_id = contract.create_stream(
+        &token_address,
+        &recipient,
+        &token_address,
+        &1_000,
+        &START,
+        &END,
+        &START,
+    );
+    let mut entries = Vec::new(&env);
+    entries.push_back(entry(&env, recipient.clone(), 1_000, START, END, START));
+    let batch_ids = contract.create_streams(&token_address, &token_address, &entries);
+
+    assert_eq!(single_id, 0);
+    assert_eq!(batch_ids.get(0), Some(1));
+    assert_eq!(contract.get_stream(&single_id), contract.get_stream(&1));
+    assert_eq!(contract.get_stream(&single_id).sender, token_address);
+    assert_eq!(contract.get_stream(&single_id).token, token_address);
+    assert_eq!(token.balance(&token_address), 0);
+    assert_eq!(token.balance(&contract_id), 2_000);
 }
 
 /// Per-entry amount, schedule, and cliff rules match `create_stream`.
@@ -758,21 +858,21 @@ fn create_streams_reports_entry_errors_before_combined_amount() {
     t.set_time(START);
 
     let mut entries = Vec::new(&t.env);
-    entries.push_back(entry(
+    entries.push_back(entry(&t.env, 
         Address::generate(&t.env),
         MAX_AMOUNT,
         START,
         END,
         START,
     ));
-    entries.push_back(entry(
+    entries.push_back(entry(&t.env, 
         Address::generate(&t.env),
         MAX_AMOUNT,
         START,
         END,
         START,
     ));
-    entries.push_back(entry(Address::generate(&t.env), 0, START, END, START));
+    entries.push_back(entry(&t.env, Address::generate(&t.env), 0, START, END, START));
 
     let result = t
         .contract

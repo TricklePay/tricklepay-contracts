@@ -1,7 +1,7 @@
 use soroban_sdk::{contract, contractimpl, Address, Bytes, Env, Vec};
 
 use crate::error::StreamError;
-use crate::types::{Stream, StreamInput, StreamStatus};
+use crate::types::{Stream, StreamInput, StreamStatus, TopupPreview};
 use crate::vesting;
 
 mod batch;
@@ -166,16 +166,17 @@ impl StreamContract {
     /// 1. **Authorization** — `sender` must authorize the call.
     /// 2. **Batch shape** — empty or oversized batches are rejected.
     /// 3. **Shared participants** — [`StreamError::InvalidParticipant`] if
-    ///    `sender` or `token` is this contract's own address, or if `token` is
-    ///    the `sender`.
+    ///    `sender` or `token` is this contract's own address.
     /// 4. **Entries, in input order** — reference length
     ///    ([`StreamError::ReferenceTooLong`] when longer than
-    ///    [`crate::MAX_REFERENCE_LENGTH`]), participant addresses (the recipient
-    ///    must differ from the sender and be neither this contract's address
-    ///    nor the token), then amount, schedule, cliff, and future end time,
-    ///    using the same rules as `create_stream`. Every entry is checked
-    ///    before the combined amount is considered, so an entry error takes
-    ///    precedence when both apply.
+    ///    [`crate::MAX_REFERENCE_LENGTH`]), then
+    ///    [`StreamError::InvalidParticipant`] if the entry's `recipient` is
+    ///    this contract's own address, then amount, schedule, cliff, and
+    ///    future end time, using the same rules as [`Self::create_stream`].
+    ///    Self-streams (`recipient == sender`) and token contracts acting as
+    ///    `sender` or `recipient` are allowed, just as in `create_stream`.
+    ///    Every entry is checked before the combined amount is considered, so
+    ///    an entry error takes precedence when both apply.
     /// 5. **Combined amount** — only after every entry is valid,
     ///    [`StreamError::AmountTooLarge`] if summing the entries overflows
     ///    `i128` or exceeds [`crate::MAX_AMOUNT`].
@@ -253,6 +254,17 @@ impl StreamContract {
     /// [`crate::MAX_BATCH_SIZE`] ids.
     pub fn withdraw_many(env: Env, ids: Vec<u64>) -> Result<Vec<i128>, StreamError> {
         withdrawal::withdraw_many(&env, ids)
+    }
+
+    /// Withdraw all available balances from `ids` to one destination.
+    /// Every distinct stream recipient authorizes once; all streams must use
+    /// the same token so the batch has one unambiguous settlement asset.
+    pub fn withdraw_many_to(
+        env: Env,
+        ids: Vec<u64>,
+        destination: Address,
+    ) -> Result<i128, StreamError> {
+        withdrawal::withdraw_many_to(&env, ids, destination)
     }
 
     /// Transfers a requested amount up to the recipient's withdrawable balance.
@@ -344,6 +356,20 @@ impl StreamContract {
         topup::topup_stream(&env, id, added_amount)
     }
 
+    /// Add funds while preserving the existing rate by extending `end_time`.
+    pub fn topup_stream_extend(env: Env, id: u64, added_amount: i128) -> Result<u64, StreamError> {
+        topup::topup_stream_extend(&env, id, added_amount)
+    }
+
+    /// Preview an extending top-up without modifying storage or balances.
+    pub fn topup_preview(
+        env: Env,
+        id: u64,
+        added_amount: i128,
+    ) -> Result<TopupPreview, StreamError> {
+        topup::topup_preview(&env, id, added_amount)
+    }
+
     /// Cancel a stream and refund the unvested remainder to the sender.
     ///
     /// Only the sender may call this. Whatever has vested up to the current
@@ -370,6 +396,12 @@ impl StreamContract {
     /// check precedes the completion check. If all checks pass, the stream is
     /// frozen at the vested amount and the unvested remainder is refunded to
     /// the sender.
+    ///
+    /// Cancellation rewrites the stored record in place: `total_amount` becomes
+    /// the vested amount at `now`, `start_time` and `cliff_time` are clamped to
+    /// `min(original, now)`, `end_time` becomes `now`, and `cancelled` becomes
+    /// `true`. The original schedule remains in the `Created` and `ToppedUp`
+    /// events.
     ///
     /// # Examples
     ///

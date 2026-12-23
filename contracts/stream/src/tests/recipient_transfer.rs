@@ -1,8 +1,8 @@
 #![cfg(test)]
 
+use proptest::prelude::*;
 use soroban_sdk::testutils::{Address as _, MockAuth, MockAuthInvoke};
 use soroban_sdk::{vec, Address, Event, IntoVal};
-use proptest::prelude::*;
 
 use crate::events::{Cancelled, RecipientTransferred, Withdrawn};
 use crate::storage::DataKey;

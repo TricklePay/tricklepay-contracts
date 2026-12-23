@@ -11,7 +11,7 @@ use crate::types::{Stream, StreamInput};
 use super::reject_contract_address;
 use super::token::transfer;
 
-/// Participant rules that differ between single and batch stream creation.
+/// Participant rules applied to stream creation entry points.
 #[derive(Clone, Copy)]
 struct ParticipantRules {
     reject_token_as_sender: bool,
@@ -26,11 +26,10 @@ impl ParticipantRules {
         reject_recipient_as_token: false,
     };
 
-    const BATCH_STREAM: Self = Self {
-        reject_token_as_sender: true,
-        reject_recipient_as_sender: true,
-        reject_recipient_as_token: true,
-    };
+    /// Batch creation matches `create_stream`: only the stream contract's own
+    /// address is rejected, so self-streams and token contracts as
+    /// participants are allowed.
+    const BATCH_STREAM: Self = Self::SINGLE_STREAM;
 }
 
 /// Fields and ordering shared by every stream creation entry point.

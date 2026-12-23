@@ -51,6 +51,15 @@ contract.
 
 ### Added
 
+- **ABI:** Added `topup_preview(id, added_amount) -> TopupPreview` and
+  `topup_stream_extend(id, added_amount) -> u64`, preserving the original
+  vesting rate by extending the stream end time.
+- **ABI:** Added `withdraw_many_to(ids, destination) -> i128` for aggregating
+  withdrawals to one destination, with one-token and contract-destination
+  validation.
+- **ABI:** Added `StreamError::TopupAfterCompletion` (code 17) and
+  `StreamError::TokenMismatch` (code 18).
+
 - **ABI:** Added `MAX_REFERENCE_LENGTH = 64`, the maximum byte length of a
   stream reference.
 - **ABI:** Added `create_stream_with_reference(sender, recipient, token,
@@ -269,11 +278,11 @@ end_time, cliff_time) → u64` — opens a new stream, pulls the full
 
 ### Changed
 
-- `create_stream` now rejects a stream whose `sender` and `recipient` are the
-  same address, with `InvalidParticipant` (code `13`). Such a stream only
-  locked the caller's own tokens and returned them over time; it was accepted
-  before. **This rejects input that previously succeeded** — callers using a
-  self-stream as a deliberate self-lockup need to change approach.
+- `create_stream`, `create_stream_with_reference`, and `create_streams` now
+  share one participant rule: any of `sender`, `recipient`, or `token` equal
+  to the stream contract's own address returns `InvalidParticipant` (code
+  `13`). Self-streams (`sender == recipient`) and token contracts acting as
+  `sender` or `recipient` remain allowed.
 
 - `create_stream`'s validation order is now part of its documented contract:
   authorization, participants, amount, schedule, capacity, and only then

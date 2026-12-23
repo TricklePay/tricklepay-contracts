@@ -5,7 +5,7 @@ use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _, MockAuthInv
 use soroban_sdk::{Address, Env, Event, IntoVal, Vec};
 
 use crate::contract::{StreamContract, StreamContractClient};
-use crate::events::Cancelled;
+use crate::events::{Cancelled, Created, ToppedUp};
 use crate::storage::{BUMP_THRESHOLD, ENTRY_TTL};
 use crate::vesting::Settlement;
 use crate::{StreamError, StreamStatus, MAX_AMOUNT};
@@ -1127,6 +1127,179 @@ fn cancel_many_respects_the_batch_limit() {
     );
     assert!(!t.contract.get_stream(&id).cancelled);
     assert_eq!(t.token.balance(&t.contract.address), 1_000);
+}
+
+fn assert_created_event(
+    t: &StreamTest,
+    id: u64,
+    total_amount: i128,
+    start_time: u64,
+    end_time: u64,
+    cliff_time: u64,
+    created_at: u64,
+) {
+    t.assert_latest_stream_event_topics(
+        Created {
+            sender: t.sender.clone(),
+            recipient: t.recipient.clone(),
+            id,
+            token: t.token_address.clone(),
+            total_amount,
+            start_time,
+            end_time,
+            cliff_time,
+            created_at,
+            reference: soroban_sdk::Bytes::new(&t.env),
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    );
+}
+
+fn assert_cancelled_schedule(
+    t: &StreamTest,
+    id: u64,
+    total_amount: i128,
+    start_time: u64,
+    cliff_time: u64,
+    end_time: u64,
+) {
+    let stream = t.contract.get_stream(&id);
+    assert!(stream.cancelled);
+    assert_eq!(stream.total_amount, total_amount);
+    assert_eq!(stream.start_time, start_time);
+    assert_eq!(stream.cliff_time, cliff_time);
+    assert_eq!(stream.end_time, end_time);
+    assert_eq!(t.contract.status(&id), StreamStatus::Cancelled);
+}
+
+#[test]
+fn cancel_before_start_rewrites_schedule_and_created_event_preserves_original() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+    let id = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &200,
+        &1_200,
+        &600,
+    );
+    assert_created_event(&t, id, 1_000, 200, 1_200, 600, 100);
+
+    t.set_time(150);
+    assert_eq!(t.contract.cancel(&id), 1_000);
+    t.assert_latest_stream_event_topics(
+        Cancelled {
+            sender: t.sender.clone(),
+            id,
+            recipient_amount: 0,
+            sender_refund: 1_000,
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    );
+
+    assert_cancelled_schedule(&t, id, 0, 150, 150, 150);
+    let stream = t.contract.get_stream(&id);
+    assert_eq!(stream.sender, t.sender);
+    assert_eq!(stream.recipient, t.recipient);
+    assert_eq!(stream.token, t.token_address);
+    assert_eq!(stream.created_at, 100);
+    assert!(stream.reference.is_empty());
+}
+
+#[test]
+fn cancel_before_cliff_rewrites_cliff_and_end_preserving_original_event() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+    let id = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &600,
+    );
+    assert_created_event(&t, id, 1_000, 100, 1_100, 600, 100);
+
+    t.set_time(400);
+    assert_eq!(t.contract.cancel(&id), 1_000);
+    t.assert_latest_stream_event_topics(
+        Cancelled {
+            sender: t.sender.clone(),
+            id,
+            recipient_amount: 0,
+            sender_refund: 1_000,
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    );
+
+    assert_cancelled_schedule(&t, id, 0, 100, 400, 400);
+}
+
+#[test]
+fn cancel_after_cliff_rewrites_total_and_end_preserving_start_and_cliff() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+    let id = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &300,
+    );
+    assert_created_event(&t, id, 1_000, 100, 1_100, 300, 100);
+
+    t.set_time(600);
+    assert_eq!(t.contract.cancel(&id), 500);
+    t.assert_latest_stream_event_topics(
+        Cancelled {
+            sender: t.sender.clone(),
+            id,
+            recipient_amount: 500,
+            sender_refund: 500,
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    );
+
+    assert_cancelled_schedule(&t, id, 500, 100, 300, 600);
+}
+
+#[test]
+fn cancel_after_topup_rewrites_to_combined_vested_and_events_preserve_history() {
+    let t = StreamTest::setup(5_000);
+    t.set_time(100);
+    let id = t.open_default_stream(1_000);
+    assert_created_event(&t, id, 1_000, 100, 1_100, 100, 100);
+
+    t.set_time(600);
+    t.contract.topup_stream(&id, &1_000);
+    t.assert_latest_stream_event_topics(
+        ToppedUp {
+            sender: t.sender.clone(),
+            stream_id: id,
+            added_amount: 1_000,
+            new_total_amount: 2_000,
+            new_end_time: 1_100,
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    );
+
+    assert_eq!(t.contract.cancel(&id), 1_000);
+    t.assert_latest_stream_event_topics(
+        Cancelled {
+            sender: t.sender.clone(),
+            id,
+            recipient_amount: 1_000,
+            sender_refund: 1_000,
+        }
+        .to_xdr(&t.env, &t.contract.address),
+    );
+
+    assert_cancelled_schedule(&t, id, 1_000, 100, 100, 600);
 }
 
 proptest! {
