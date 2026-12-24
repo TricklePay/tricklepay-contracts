@@ -22,6 +22,9 @@ This repository holds the `stream` contract and its test suite. The indexer and
 web client that build on it live in separate repositories; see
 [Related repositories](#related-repositories).
 
+Terminology used across this repository is defined in the
+[Streaming Terms Glossary](docs/GLOSSARY.md).
+
 Integrator-facing operational policies live in
 [docs/INTEGRATOR_OPERATIONS.md](docs/INTEGRATOR_OPERATIONS.md). That guide
 covers redeployment without upgradeability, interface stability, safe retry
@@ -962,7 +965,7 @@ wc -c < target/wasm32v1-none/release/tricklepay_stream.wasm
 ```
 
 **Size budget:** CI builds the release WASM and fails when it exceeds the
-value in [`wasm-size-budget.txt`](wasm-size-budget.txt) (currently 45,000
+value in [`wasm-size-budget.txt`](wasm-size-budget.txt) (currently 60,000
 bytes). The same check runs locally with `make size-budget`. Raising the
 budget is an intentional edit that belongs in the same pull request as the
 change that grows the binary. The size still changes with the Rust toolchain

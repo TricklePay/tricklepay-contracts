@@ -114,6 +114,11 @@ The table below lists every target defined in the `Makefile`, along with its pur
 | `deploy` | Builds and deploys the contract to testnet (`./scripts/deploy.sh $(IDENTITY)`). | Run when deploying a tested build to the Stellar testnet. |
 | `verify-deployment` | Compares a deployed on-chain contract's WASM hash against the local build (`./scripts/verify-deployment.sh $(CONTRACT_ID) $(NETWORK)`). | Run to verify deployment integrity on a network. |
 
+For resource-budget changes, read
+[docs/RESOURCE_BUDGETS.md](docs/RESOURCE_BUDGETS.md). Run
+`./scripts/resource-budget-report.sh` to print the measured values used when
+reviewing a ceiling raise.
+
 ### Optional tooling targets
 
 The targets below call tools that are not installed by the default Rust toolchain. Their descriptions match the target descriptions printed by `make help`. Install the listed tool before running the target locally.

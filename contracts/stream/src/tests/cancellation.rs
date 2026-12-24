@@ -35,7 +35,8 @@ fn cancel_with_fee_on_transfer_token_reports_nominal_refund_but_sender_receives_
     env.ledger().set_timestamp(600);
     assert_eq!(contract.cancel(&id), 500);
 
-    let events = env.events().all().events();
+    let event_log = env.events().all();
+    let events = event_log.events();
     assert_eq!(events.len(), 1);
     assert_eq!(
         events.last().cloned(),

@@ -34,6 +34,9 @@ ignore = [
     "RUSTSEC-2026-0580",
     "RUSTSEC-2026-0581",
     "RUSTSEC-2026-0582",
+    # curve25519-dalek 4.1.3 is only affected with its nightly AVX-512 backend;
+    # this workspace builds with stable Rust and the pinned SDK requires dalek 4.x.
+    "RUSTSEC-2026-0620",
     # spin 0.9.8 is yanked but required by soroban-wasmi -> soroban-env-host.
     "spin@0.9.8",
 ]
