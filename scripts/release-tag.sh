@@ -67,6 +67,9 @@ fi
 
 changelog_section=$(sed -n "${start_line},${end_line}p" CHANGELOG.md)
 
+# Get commit hash
+commit=$(git rev-parse --short HEAD)
+
 # Draft the release notes
 tag_name="v$version"
 release_notes="Release $version

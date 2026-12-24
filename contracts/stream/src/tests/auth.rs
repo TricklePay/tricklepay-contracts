@@ -644,15 +644,15 @@ fn custom_account_can_authorize_topup_stream() {
 
     t.contract.topup_stream(&id, &added_amount);
 
+    assert_eq!(t.contract.get_stream(&id).total_amount, 1_500);
+    assert_eq!(t.token.balance(&sender_account), 0);
+    assert_eq!(t.token.balance(&t.contract.address), 1_500);
     let auths = t.env.auths();
     assert_eq!(auths.len(), 1);
     assert!(
         auths.iter().any(|(address, _)| address == &sender_account),
         "the custom sender must authorize topup_stream"
     );
-    assert_eq!(t.contract.get_stream(&id).total_amount, 1_500);
-    assert_eq!(t.token.balance(&sender_account), 0);
-    assert_eq!(t.token.balance(&t.contract.address), 1_500);
 }
 
 /// Issue #851 — A custom account that denies a top-up leaves the stream and

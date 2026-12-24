@@ -26,7 +26,7 @@ fuzz_target!(|data: &[u8]| {
 
     // Restrict inputs to values create_stream accepts:
     // 1. total_amount > 0 && total_amount <= MAX_AMOUNT
-    let total_amount = (raw_total.unsigned_abs() % MAX_AMOUNT as u128) as i128 + 1;
+    let total_amount = (raw_total.abs() % MAX_AMOUNT) + 1;
 
     // 2. Schedule: start_time < end_time
     let start_time = raw_start % (u64::MAX - 1);
@@ -66,7 +66,7 @@ fuzz_target!(|data: &[u8]| {
     }
 
     // Call withdrawable_amount for bounded withdrawn amounts
-    let withdrawn = (raw_withdrawn.unsigned_abs() % (total_amount as u128 + 1)) as i128;
+    let withdrawn = raw_withdrawn.abs() % (total_amount + 1);
     let withdrawable = withdrawable_amount(vested, withdrawn);
 
     assert!(
