@@ -140,16 +140,19 @@ fn stream_input_encoding_matches_the_golden_bytes() {
         start_time: 100,
         end_time: 1_100,
         cliff_time: 400,
+        reference: Bytes::from_slice(&env, b"INV-1"),
     };
 
     let mut expected = std::vec::Vec::new();
-    map_header(&mut expected, 5);
+    map_header(&mut expected, 6);
     symbol(&mut expected, "cliff_time");
     uint64(&mut expected, 400);
     symbol(&mut expected, "end_time");
     uint64(&mut expected, 1_100);
     symbol(&mut expected, "recipient");
     contract_address(&mut expected, 2);
+    symbol(&mut expected, "reference");
+    bytes(&mut expected, b"INV-1");
     symbol(&mut expected, "start_time");
     uint64(&mut expected, 100);
     symbol(&mut expected, "total_amount");

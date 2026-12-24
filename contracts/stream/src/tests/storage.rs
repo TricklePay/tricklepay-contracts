@@ -214,6 +214,7 @@ fn create_streams_restores_every_entry_and_instance_ttl() {
         start_time: 100,
         end_time: 1_100,
         cliff_time: 100,
+        reference: Bytes::new(&t.env),
     });
     entries.push_back(StreamInput {
         recipient: Address::generate(&t.env),
@@ -221,6 +222,7 @@ fn create_streams_restores_every_entry_and_instance_ttl() {
         start_time: 100,
         end_time: 1_100,
         cliff_time: 100,
+        reference: Bytes::new(&t.env),
     });
 
     let ids = t

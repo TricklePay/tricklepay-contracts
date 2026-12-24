@@ -1,8 +1,8 @@
 #![cfg(test)]
 
 use proptest::prelude::*;
-use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _};
-use soroban_sdk::{Address, Env, Event, Vec};
+use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _, MockAuthInvoke};
+use soroban_sdk::{Address, Env, Event, IntoVal, Vec};
 
 use crate::contract::{StreamContract, StreamContractClient};
 use crate::events::{Cancelled, Created, ToppedUp};
@@ -888,6 +888,246 @@ fn test_repeated_cancel_fails() {
         t.contract.try_cancel(&id),
         Err(Ok(StreamError::AlreadyCancelled))
     );
+}
+
+/// `cancel_many` cancels each stream in input order, transfers each refund, and
+/// emits one `Cancelled` event per stream after its transfer.
+#[test]
+fn cancel_many_refunds_each_stream_in_order_and_emits_events() {
+    let t = StreamTest::setup(3_000);
+    t.set_time(100);
+    let first = t.open_default_stream(1_000);
+    let second = t.open_default_stream(2_000);
+
+    t.set_time(600);
+    let refunds = t
+        .contract
+        .cancel_many(&soroban_sdk::vec![&t.env, first, second]);
+    let auths = t.env.auths();
+    let publishers = t.event_publishers();
+
+    assert_eq!(refunds, soroban_sdk::vec![&t.env, 500, 1_000]);
+    assert_eq!(
+        publishers,
+        soroban_sdk::vec![
+            &t.env,
+            t.token_address.clone(),
+            t.contract.address.clone(),
+            t.token_address.clone(),
+            t.contract.address.clone(),
+        ]
+    );
+    assert_eq!(t.token.balance(&t.sender), 1_500);
+    assert_eq!(t.token.balance(&t.contract.address), 1_500);
+
+    let first_stream = t.contract.get_stream(&first);
+    assert!(first_stream.cancelled);
+    assert_eq!(first_stream.total_amount, 500);
+    assert_eq!(first_stream.end_time, 600);
+
+    let second_stream = t.contract.get_stream(&second);
+    assert!(second_stream.cancelled);
+    assert_eq!(second_stream.total_amount, 1_000);
+    assert_eq!(second_stream.end_time, 600);
+
+    assert_eq!(
+        auths.iter().filter(|(addr, _)| addr == &t.sender).count(),
+        1,
+        "one sender authorizes once across several streams"
+    );
+    assert!(!auths.iter().any(|(addr, _)| addr == &t.recipient));
+}
+
+/// Duplicate ids follow the same input-order rule as `withdraw_many`: only the
+/// first occurrence cancels and refunds, and later duplicates contribute `0`.
+#[test]
+fn cancel_many_handles_duplicate_ids_like_withdraw_many() {
+    let t = StreamTest::setup(2_000);
+    t.set_time(100);
+    let first = t.open_default_stream(1_000);
+    let second = t.open_default_stream(1_000);
+
+    t.set_time(600);
+    let refunds = t
+        .contract
+        .cancel_many(&soroban_sdk::vec![&t.env, first, second, first]);
+    let publishers = t.event_publishers();
+
+    assert_eq!(refunds, soroban_sdk::vec![&t.env, 500, 500, 0]);
+    assert_eq!(
+        publishers,
+        soroban_sdk::vec![
+            &t.env,
+            t.token_address.clone(),
+            t.contract.address.clone(),
+            t.token_address.clone(),
+            t.contract.address.clone(),
+        ]
+    );
+    assert_eq!(t.token.balance(&t.sender), 1_000);
+    assert_eq!(t.token.balance(&t.contract.address), 1_000);
+    assert!(t.contract.get_stream(&first).cancelled);
+    assert!(t.contract.get_stream(&second).cancelled);
+}
+
+/// A batch can span senders; each distinct sender authorizes exactly once.
+#[test]
+fn cancel_many_authorizes_each_distinct_sender_once() {
+    let t = StreamTest::setup(2_000);
+    t.set_time(100);
+    let other_sender = Address::generate(&t.env);
+    soroban_sdk::token::StellarAssetClient::new(&t.env, &t.token_address)
+        .mint(&other_sender, &1_000);
+
+    let first = t.open_default_stream(1_000);
+    let second = t.contract.create_stream(
+        &other_sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+    );
+
+    t.set_time(600);
+    let refunds = t
+        .contract
+        .cancel_many(&soroban_sdk::vec![&t.env, first, second]);
+
+    assert_eq!(refunds, soroban_sdk::vec![&t.env, 500, 500]);
+    let auths = t.env.auths();
+    assert_eq!(
+        auths.iter().filter(|(addr, _)| addr == &t.sender).count(),
+        1,
+        "first sender authorizes once"
+    );
+    assert_eq!(
+        auths
+            .iter()
+            .filter(|(addr, _)| addr == &other_sender)
+            .count(),
+        1,
+        "second sender authorizes once"
+    );
+    assert_eq!(auths.len(), 2);
+    assert_eq!(t.token.balance(&t.sender), 1_500);
+    assert_eq!(t.token.balance(&other_sender), 500);
+}
+
+/// Every distinct sender must authorize the call, and a missing authorization
+/// leaves every stream and balance untouched.
+#[test]
+fn cancel_many_requires_authorization_from_all_distinct_senders() {
+    let t = StreamTest::setup(2_000);
+    t.set_time(100);
+    let other_sender = Address::generate(&t.env);
+    soroban_sdk::token::StellarAssetClient::new(&t.env, &t.token_address)
+        .mint(&other_sender, &1_000);
+
+    let first = t.open_default_stream(1_000);
+    let second = t.contract.create_stream(
+        &other_sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &1_100,
+        &100,
+    );
+    t.set_time(600);
+
+    let ids = soroban_sdk::vec![&t.env, first, second];
+    let cancel_many_invoke = MockAuthInvoke {
+        contract: &t.contract.address,
+        fn_name: "cancel_many",
+        args: soroban_sdk::vec![&t.env, ids.clone().into_val(&t.env)],
+        sub_invokes: &[],
+    };
+    t.env
+        .set_auths(&[t.auth_entry(&t.sender, &cancel_many_invoke)]);
+
+    assert!(
+        t.contract.try_cancel_many(&ids).is_err(),
+        "cancel_many must fail when a second sender has not authorized"
+    );
+    assert_eq!(t.token.balance(&t.sender), 1_000);
+    assert_eq!(t.token.balance(&other_sender), 0);
+    assert_eq!(t.token.balance(&t.contract.address), 2_000);
+    assert!(!t.contract.get_stream(&first).cancelled);
+    assert!(!t.contract.get_stream(&second).cancelled);
+}
+
+/// Unknown, already-cancelled, and completed ids each reject the entire batch.
+#[test]
+fn cancel_many_rejects_invalid_ids_atomically() {
+    let t = StreamTest::setup(3_000);
+    t.set_time(100);
+    let active = t.contract.create_stream(
+        &t.sender,
+        &t.recipient,
+        &t.token_address,
+        &1_000,
+        &100,
+        &2_100,
+        &100,
+    );
+    let cancelled = t.open_default_stream(1_000);
+    let completed = t.open_default_stream(1_000);
+
+    t.set_time(600);
+    assert_eq!(t.contract.cancel(&cancelled), 500);
+
+    let sender_balance = t.token.balance(&t.sender);
+    let contract_balance = t.token.balance(&t.contract.address);
+    assert_eq!(
+        t.contract
+            .try_cancel_many(&soroban_sdk::vec![&t.env, active, 999]),
+        Err(Ok(StreamError::StreamNotFound))
+    );
+    assert_eq!(t.token.balance(&t.sender), sender_balance);
+    assert_eq!(t.token.balance(&t.contract.address), contract_balance);
+    assert!(!t.contract.get_stream(&active).cancelled);
+
+    assert_eq!(
+        t.contract
+            .try_cancel_many(&soroban_sdk::vec![&t.env, active, cancelled]),
+        Err(Ok(StreamError::AlreadyCancelled))
+    );
+    assert_eq!(t.token.balance(&t.sender), sender_balance);
+    assert_eq!(t.token.balance(&t.contract.address), contract_balance);
+    assert!(!t.contract.get_stream(&active).cancelled);
+
+    t.set_time(1_100);
+    assert_eq!(
+        t.contract
+            .try_cancel_many(&soroban_sdk::vec![&t.env, active, completed]),
+        Err(Ok(StreamError::StreamAlreadyCompleted))
+    );
+    assert_eq!(t.token.balance(&t.sender), sender_balance);
+    assert_eq!(t.token.balance(&t.contract.address), contract_balance);
+    assert!(!t.contract.get_stream(&active).cancelled);
+}
+
+/// The batch ceiling matches `withdraw_many` and rejects oversized requests
+/// before any stream is examined or changed.
+#[test]
+fn cancel_many_respects_the_batch_limit() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+    let id = t.open_default_stream(1_000);
+    let mut ids = soroban_sdk::Vec::new(&t.env);
+    for _ in 0..=crate::MAX_BATCH_SIZE {
+        ids.push_back(id);
+    }
+
+    t.set_time(600);
+    assert_eq!(
+        t.contract.try_cancel_many(&ids),
+        Err(Ok(StreamError::BatchTooLarge))
+    );
+    assert!(!t.contract.get_stream(&id).cancelled);
+    assert_eq!(t.token.balance(&t.contract.address), 1_000);
 }
 
 fn assert_created_event(

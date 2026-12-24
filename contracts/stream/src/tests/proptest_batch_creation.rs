@@ -1,7 +1,7 @@
 #![cfg(test)]
 
 use proptest::prelude::*;
-use soroban_sdk::{testutils::Address as _, Address, Vec};
+use soroban_sdk::{testutils::Address as _, Address, Bytes, Vec};
 
 use crate::{StreamError, StreamInput};
 
@@ -21,6 +21,7 @@ fn inputs(t: &StreamTest, specs: &[Spec]) -> std::vec::Vec<StreamInput> {
                 start_time: start,
                 end_time: start + duration,
                 cliff_time: start + cliff_offset.min(duration),
+                reference: Bytes::new(&t.env),
             }
         })
         .collect()

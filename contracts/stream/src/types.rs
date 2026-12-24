@@ -38,7 +38,7 @@ pub struct Stream {
 /// batch.
 ///
 /// A batch shares a single `sender` and `token`; each entry supplies its own
-/// recipient, amount, and schedule.
+/// recipient, amount, schedule, and optional reference.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StreamInput {
@@ -52,6 +52,11 @@ pub struct StreamInput {
     pub end_time: u64,
     /// Unix timestamp in seconds before which withdrawals are unavailable.
     pub cliff_time: u64,
+    /// Optional opaque matching reference, empty when not provided.
+    ///
+    /// The contract stores at most [`crate::MAX_REFERENCE_LENGTH`] bytes and
+    /// does not interpret the bytes.
+    pub reference: Bytes,
 }
 
 /// Result of previewing a top-up that preserves the stream's original rate by
@@ -67,6 +72,39 @@ pub struct TopupPreview {
 }
 
 impl Stream {
+    /// Construct a newly created stream with no withdrawals and not cancelled.
+    ///
+    /// Creation entry points pass already validated fields; `withdrawn` starts
+    /// at zero and `cancelled` starts as `false`.
+    // Every argument maps directly to a validated stream field, matching the
+    // on-chain record; bundling them would only add a second shape to maintain.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        sender: Address,
+        recipient: Address,
+        token: Address,
+        total_amount: i128,
+        start_time: u64,
+        end_time: u64,
+        cliff_time: u64,
+        created_at: u64,
+        reference: Bytes,
+    ) -> Self {
+        Self {
+            sender,
+            recipient,
+            token,
+            total_amount,
+            withdrawn: 0,
+            start_time,
+            end_time,
+            cliff_time,
+            cancelled: false,
+            created_at,
+            reference,
+        }
+    }
+
     /// Returns the amount vested at `now`.
     pub fn vested_amount(&self, now: u64) -> i128 {
         crate::vesting::vested_amount(
@@ -91,4 +129,43 @@ pub enum StreamStatus {
     Completed,
     /// The sender cancelled the stream.
     Cancelled,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soroban_sdk::{testutils::Address as _, Env};
+
+    #[test]
+    fn new_sets_creation_defaults() {
+        let env = Env::default();
+        let sender = Address::generate(&env);
+        let recipient = Address::generate(&env);
+        let token = Address::generate(&env);
+        let reference = Bytes::from_slice(&env, b"INV-2026-0042");
+
+        let stream = Stream::new(
+            sender.clone(),
+            recipient.clone(),
+            token.clone(),
+            1_000,
+            100,
+            1_100,
+            600,
+            95,
+            reference.clone(),
+        );
+
+        assert_eq!(stream.sender, sender);
+        assert_eq!(stream.recipient, recipient);
+        assert_eq!(stream.token, token);
+        assert_eq!(stream.total_amount, 1_000);
+        assert_eq!(stream.start_time, 100);
+        assert_eq!(stream.end_time, 1_100);
+        assert_eq!(stream.cliff_time, 600);
+        assert_eq!(stream.created_at, 95);
+        assert_eq!(stream.reference, reference);
+        assert_eq!(stream.withdrawn, 0);
+        assert!(!stream.cancelled);
+    }
 }

@@ -49,6 +49,7 @@ fn create_streams_requires_sender_authorization_before_any_state_change() {
         start_time: 100,
         end_time: 1_100,
         cliff_time: 100,
+        reference: soroban_sdk::Bytes::new(&t.env),
     });
 
     t.env.set_auths(&[]);

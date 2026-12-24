@@ -550,6 +550,7 @@ fn batch_created_events_report_the_cliff_time() {
                 start_time: 100,
                 end_time: 1_100,
                 cliff_time: 400,
+                reference: Bytes::new(&t.env),
             },
         ],
     );
@@ -580,6 +581,7 @@ fn batch_created_events_report_the_cliff_time() {
                 start_time: 100,
                 end_time: 1_100,
                 cliff_time: 100,
+                reference: Bytes::new(&t.env),
             },
         ],
     );
