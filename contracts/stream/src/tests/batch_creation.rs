@@ -263,7 +263,14 @@ fn create_streams_with_0_and_18_decimal_tokens_uses_base_units() {
     let entries_0 = vec![
         &t.env,
         entry(&t.env, t.recipient.clone(), amounts_0[0], START, END, START),
-        entry(&t.env, Address::generate(&t.env), amounts_0[1], START, END, START),
+        entry(
+            &t.env,
+            Address::generate(&t.env),
+            amounts_0[1],
+            START,
+            END,
+            START,
+        ),
     ];
     let ids_0 = t
         .contract
@@ -277,8 +284,22 @@ fn create_streams_with_0_and_18_decimal_tokens_uses_base_units() {
     token_18.mint(&t.sender, &total_18);
     let entries_18 = vec![
         &t.env,
-        entry(&t.env, t.recipient.clone(), amounts_18[0], START, END, START),
-        entry(&t.env, Address::generate(&t.env), amounts_18[1], START, END, START),
+        entry(
+            &t.env,
+            t.recipient.clone(),
+            amounts_18[0],
+            START,
+            END,
+            START,
+        ),
+        entry(
+            &t.env,
+            Address::generate(&t.env),
+            amounts_18[1],
+            START,
+            END,
+            START,
+        ),
     ];
     let ids_18 = t
         .contract
@@ -389,7 +410,10 @@ fn create_streams_emits_ordered_created_events_with_matching_recipients() {
 fn create_streams_emits_created_after_the_funding_transfer() {
     let t = StreamTest::setup(2);
     t.set_time(START);
-    let entries = single(&t.env, entry(&t.env, t.recipient.clone(), 2, START, END, START));
+    let entries = single(
+        &t.env,
+        entry(&t.env, t.recipient.clone(), 2, START, END, START),
+    );
 
     t.contract
         .create_streams(&t.sender, &t.token_address, &entries);
@@ -405,7 +429,10 @@ fn create_streams_emits_created_after_the_funding_transfer() {
 fn create_streams_with_failed_funding_publishes_no_events() {
     let t = StreamTest::setup(1);
     t.set_time(START);
-    let entries = single(&t.env, entry(&t.env, t.recipient.clone(), 2, START, END, START));
+    let entries = single(
+        &t.env,
+        entry(&t.env, t.recipient.clone(), 2, START, END, START),
+    );
 
     assert!(t
         .contract
@@ -612,7 +639,10 @@ fn create_streams_rejects_the_same_contract_participants_as_create_stream() {
     let t = StreamTest::setup(1_000);
     t.set_time(START);
 
-    let recipient_entries = single(&t.env, entry(&t.env, t.recipient.clone(), 1_000, START, END, START));
+    let recipient_entries = single(
+        &t.env,
+        entry(&t.env, t.recipient.clone(), 1_000, START, END, START),
+    );
 
     let single_result = t.contract.try_create_stream(
         &t.contract.address,
@@ -682,7 +712,10 @@ fn create_streams_accepts_self_stream_like_create_stream() {
         &END,
         &START,
     );
-    let entries = single(&t.env, entry(&t.env, t.sender.clone(), 1_000, START, END, START));
+    let entries = single(
+        &t.env,
+        entry(&t.env, t.sender.clone(), 1_000, START, END, START),
+    );
     let batch_ids = t
         .contract
         .create_streams(&t.sender, &t.token_address, &entries);
@@ -858,21 +891,30 @@ fn create_streams_reports_entry_errors_before_combined_amount() {
     t.set_time(START);
 
     let mut entries = Vec::new(&t.env);
-    entries.push_back(entry(&t.env, 
+    entries.push_back(entry(
+        &t.env,
         Address::generate(&t.env),
         MAX_AMOUNT,
         START,
         END,
         START,
     ));
-    entries.push_back(entry(&t.env, 
+    entries.push_back(entry(
+        &t.env,
         Address::generate(&t.env),
         MAX_AMOUNT,
         START,
         END,
         START,
     ));
-    entries.push_back(entry(&t.env, Address::generate(&t.env), 0, START, END, START));
+    entries.push_back(entry(
+        &t.env,
+        Address::generate(&t.env),
+        0,
+        START,
+        END,
+        START,
+    ));
 
     let result = t
         .contract
@@ -1188,7 +1230,10 @@ mod differential {
             } else {
                 &t.sender
             };
-            let entries = single(&t.env, entry(&t.env, recipient.clone(), 1, START, END, START));
+            let entries = single(
+                &t.env,
+                entry(&t.env, recipient.clone(), 1, START, END, START),
+            );
             assert_eq!(
                 t.contract
                     .try_create_streams(&t.sender, &t.token_address, &entries),
