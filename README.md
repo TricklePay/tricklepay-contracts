@@ -115,7 +115,9 @@ A stream is defined by a total amount and a window of time:
   the returned amounts follow input order, zero-balance streams return `0`,
   and only the first occurrence of a duplicate id can pay. Batches accept up to
   20 ids. An unknown id fails the whole invocation, and a batch with no
-  positive payout, including an empty id list, returns `NothingToWithdraw`.
+  positive payout returns `NothingToWithdraw`. An empty id list returns
+  `EmptyBatch`, like `create_streams`; the read-only `get_streams` and
+  `withdrawable_many` views return an empty list instead.
 - **Cancel** stops a stream early. The recipient keeps everything vested up to
   that moment; the unvested remainder is refunded to the sender. A cancelled
   stream's vested balance stays claimable. Cancellation rewrites the stored
@@ -363,7 +365,9 @@ stream duration in seconds. Any division remainder is not included in this
 nominal per-second rate; the existing vesting calculation still distributes
 the full `total_amount` by `end_time`. A cancelled stream reports a rate of
 `0`. `withdrawable_many(ids)` returns amounts in the input order, uses `0` for
-unknown ids, and rejects more than `MAX_BATCH_SIZE` ids with
+unknown ids (unlike `withdrawable(id)`, which returns `StreamNotFound`; call
+`get_streams` or `stream_exists` to tell an unknown id from a stream with
+nothing to withdraw), and rejects more than `MAX_BATCH_SIZE` ids with
 `BatchTooLarge`. An empty id list is not an error: it returns an empty list.
 It is read-only and does not extend storage TTL.
 
@@ -1281,6 +1285,37 @@ the old recipient. No tokens move.
 Indexers must update the current recipient mapping for `stream_id` after
 every `RecipientTransferred` event. The old recipient loses withdrawal
 authorization immediately, while the sender's cancellation rights are unchanged.
+
+### Stream id field names
+
+| Event                  | Stream id field |
+| ---------------------- | --------------- |
+| `Created`              | `id`            |
+| `Withdrawn`            | `id`            |
+| `Cancelled`            | `id`            |
+| `ToppedUp`             | `stream_id`     |
+| `RecipientTransferred` | `stream_id`     |
+
+The names differ because the events were added at different times. They are
+part of the contract ABI and are not renamed, since that would break indexers
+and generated clients. Always read the stream id by the field name listed above.
+
+Example decoder snippet:
+
+```js
+// The stream id is the same u64 value; only the field name differs.
+const STREAM_ID_FIELD = {
+  created: 'id',
+  withdrawn: 'id',
+  cancelled: 'id',
+  toppedup: 'stream_id',
+  recipienttransferred: 'stream_id',
+};
+
+function streamIdOf(eventName, data) {
+  return data[STREAM_ID_FIELD[eventName]];
+}
+```
 
 ### RPC getEvents filter examples
 

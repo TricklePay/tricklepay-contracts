@@ -361,7 +361,8 @@ impl StreamContract {
     /// Mixed recipients are allowed; each distinct recipient must authorize
     /// the call once. Unknown ids fail the whole invocation. Streams with no
     /// withdrawable balance contribute `0` to the returned amounts, and the
-    /// call returns [`StreamError::NothingToWithdraw`] if no tokens can be
+    /// call returns [`StreamError::EmptyBatch`] for an empty id list and
+    /// [`StreamError::NothingToWithdraw`] if no tokens can be
     /// paid. Duplicate ids are processed in order, so only the first entry
     /// pays a given stream.
     ///
@@ -369,6 +370,9 @@ impl StreamContract {
     /// `Withdrawn` event. The batch accepts at most
     /// [`MAX_BATCH_SIZE`] ids.
     pub fn withdraw_many(env: Env, ids: Vec<u64>) -> Result<Vec<i128>, StreamError> {
+        if ids.is_empty() {
+            return Err(StreamError::EmptyBatch);
+        }
         check_batch_size(&ids)?;
 
         let now = env.ledger().timestamp();
@@ -829,6 +833,10 @@ impl StreamContract {
     }
 
     /// Returns withdrawable balances in request order, or `0` for unknown ids.
+    ///
+    /// Unlike [`Self::withdrawable`], an unknown id is not an error; use
+    /// `get_streams` or `stream_exists` to tell it from a stream with nothing
+    /// to withdraw.
     ///
     /// This read-only view accepts at most [`MAX_BATCH_SIZE`] ids and returns
     /// [`StreamError::BatchTooLarge`] when the limit is exceeded. It does not
