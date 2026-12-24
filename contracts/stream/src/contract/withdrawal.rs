@@ -48,6 +48,9 @@ pub(super) fn withdraw_with(
 /// Pay every stream in `ids` in request order, authorizing each distinct
 /// recipient once.
 pub(super) fn withdraw_many(env: &Env, ids: Vec<u64>) -> Result<Vec<i128>, StreamError> {
+    if ids.is_empty() {
+        return Err(StreamError::EmptyBatch);
+    }
     check_batch_size(&ids)?;
 
     let now = env.ledger().timestamp();

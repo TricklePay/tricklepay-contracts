@@ -3,6 +3,42 @@
 use crate::StreamError;
 use std::string::{String, ToString};
 
+const STORAGE_DOC: &str = include_str!("../storage.rs");
+
+#[test]
+fn storage_ttl_table_covers_public_contract_entry_points() {
+    let documented: std::collections::BTreeSet<String> = STORAGE_DOC
+        .lines()
+        .filter_map(|line| {
+            let table_line = line.trim_start().strip_prefix("//!").unwrap_or(line).trim();
+            let mut columns = table_line.split('|').map(str::trim);
+            if columns.next() != Some("") {
+                return None;
+            }
+            columns.next().and_then(|function| {
+                let function = function.trim_matches('`');
+                (!function.is_empty() && function != "Function" && !function.contains("----"))
+                    .then(|| function.to_string())
+            })
+        })
+        .collect();
+
+    for line in CONTRACT_SOURCE.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("pub fn ") {
+            continue;
+        }
+        let name = trimmed
+            .strip_prefix("pub fn ")
+            .and_then(|rest| rest.split('(').next())
+            .expect("public contract function must have a name");
+        assert!(
+            documented.contains(name),
+            "storage TTL table is missing public entry point `{name}`"
+        );
+    }
+}
+
 const README: &str = include_str!("../../../../README.md");
 
 #[test]
@@ -86,6 +122,8 @@ fn stream_error_all_matches_exhaustive_match() {
         StreamError::BatchTooLarge => check_in_all(err),
         StreamError::EmptyBatch => check_in_all(err),
         StreamError::ReferenceTooLong => check_in_all(err),
+        StreamError::TopupAfterCompletion => check_in_all(err),
+        StreamError::TokenMismatch => check_in_all(err),
     };
 
     for &err in StreamError::ALL {

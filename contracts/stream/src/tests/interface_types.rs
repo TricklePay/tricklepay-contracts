@@ -142,11 +142,12 @@ fn snapshot_signatures() -> BTreeMap<String, String> {
 
 #[test]
 fn interface_snapshot_signatures_match_the_generated_spec() {
-    let specs: [Vec<u8>; 25] = [
+    let specs: [Vec<u8>; 26] = [
         StreamContract::spec_xdr_cancel().to_vec(),
         StreamContract::spec_xdr_cancel_preview().to_vec(),
         StreamContract::spec_xdr_create_stream().to_vec(),
         StreamContract::spec_xdr_create_stream_with_reference().to_vec(),
+        StreamContract::spec_xdr_cancel_many().to_vec(),
         StreamContract::spec_xdr_create_streams().to_vec(),
         StreamContract::spec_xdr_get_stream().to_vec(),
         StreamContract::spec_xdr_get_streams().to_vec(),

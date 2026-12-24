@@ -1,8 +1,9 @@
 #![cfg(test)]
 
 use soroban_sdk::{
+    testutils::Events as _,
     vec,
-    xdr::{ScSymbol, ScVal, ScVec},
+    xdr::{ScSymbol, ScVal},
     Bytes, Event,
 };
 
@@ -329,17 +330,16 @@ fn topped_up_event_topics_and_data_are_pinned() {
     );
     assert_eq!(body.topics.get(1), Some(&ScVal::from(&t.sender)));
 
-    let data = ScVal::Vec(Some(ScVec(
-        [
-            ScVal::from(id),
-            ScVal::from(500i128),
-            ScVal::from(1_500i128),
-            ScVal::from(1_100u64),
-        ]
-        .try_into()
-        .unwrap(),
-    )));
-    assert_eq!(body.data, data);
+    let expected = ToppedUp {
+        sender: t.sender.clone(),
+        stream_id: id,
+        added_amount: 500,
+        new_total_amount: 1_500,
+        new_end_time: 1_100,
+    }
+    .to_xdr(&t.env, &t.contract.address);
+    let soroban_sdk::xdr::ContractEventBody::V0(expected_body) = &expected.body;
+    assert_eq!(body.data, expected_body.data);
 }
 
 /// Issue #361 — each lifecycle event carries the address that acted on the
@@ -512,7 +512,6 @@ fn created_event_without_a_cliff_reports_the_start_time() {
 
     let id = t.open_default_stream(1_000);
 
-    assert_eq!(t.contract.get_stream(&id).cliff_time, 100);
     t.assert_latest_stream_event_topics(
         Created {
             sender: t.sender.clone(),
@@ -528,6 +527,7 @@ fn created_event_without_a_cliff_reports_the_start_time() {
         }
         .to_xdr(&t.env, &t.contract.address),
     );
+    assert_eq!(t.contract.get_stream(&id).cliff_time, 100);
 }
 
 /// The batch entry point reports a missing cliff the same way, and an entry

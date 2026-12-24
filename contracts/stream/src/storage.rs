@@ -72,6 +72,20 @@
 //! | `get_streams` | [`get_stream_readonly`] | **No** | Batch dashboard/indexer queries; avoids multi-entry write fees and keeps dormant streams expiring. |
 //! | `stream_exists` | [`has_stream`] | **No** | Existence check; reads presence only without loading full record. |
 //! | `stream_count` | [`stream_count`] | **No** | Instance counter read; instance TTL is extended only on `create_stream` and `topup_stream`. |
+//! | `rate_per_second` | [`get_stream`] | **Yes** (if < [`BUMP_THRESHOLD`]) | Nominal vesting rate for one stream. |
+//! | `remaining_time` | [`get_stream`] | **Yes** (if < [`BUMP_THRESHOLD`]) | Remaining schedule duration for one stream. |
+//! | `withdrawable_many` | [`get_stream_readonly`] | **No** | Batch withdrawable balance projection. |
+//! | `create_stream` | [`set_stream`] | **Yes** | Writes the stream and counter, and extends instance TTL. |
+//! | `create_stream_with_reference` | [`set_stream`] | **Yes** | Writes the referenced stream and counter, and extends instance TTL. |
+//! | `create_streams` | [`set_stream`] | **Yes** | Writes each stream and counter, and extends instance TTL. |
+//! | `transfer_recipient` | [`get_stream_readonly`] + [`set_stream`] | **Yes** | Reads readonly, then writes recipient and refreshes stream TTL. |
+//! | `withdraw` | [`get_stream`] + [`set_stream`] | **Yes** | Reads and writes withdrawn balance and stream TTL. |
+//! | `withdraw_many` | [`get_stream`] + [`set_stream`] | **Yes** | Reads and writes each paid stream and stream TTL. |
+//! | `withdraw_amount` | [`get_stream`] + [`set_stream`] | **Yes** | Reads and writes partial withdrawal balance and stream TTL. |
+//! | `withdraw_to` | [`get_stream`] + [`set_stream`] | **Yes** | Reads and writes partial withdrawal balance and stream TTL. |
+//! | `topup_stream` | [`get_stream`] + [`set_stream`] | **Yes** | Writes updated stream total and instance/stream TTL. |
+//! | `cancel` | [`get_stream`] + [`set_stream`] | **Yes** | Writes cancellation/refund settlement state and stream TTL. |
+//! | `max_amount` | none | **No** | Returns the compile-time amount ceiling; no storage access. |
 //!
 //! # Rationale for Read-Only Helpers
 //!

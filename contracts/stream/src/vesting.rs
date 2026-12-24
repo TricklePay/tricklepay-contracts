@@ -1,4 +1,5 @@
-#![warn(missing_docs)]
+// The contracttype macro emits public XDR helpers without their own docs.
+#![allow(missing_docs)]
 //! Pure vesting calculations.
 //!
 //! These functions take plain numbers rather than a [`Stream`] so they can be
