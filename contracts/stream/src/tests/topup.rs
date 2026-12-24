@@ -599,3 +599,33 @@ fn rejected_topups_leave_stream_count_and_next_id_unchanged() {
     assert_eq!(third_id, 2);
     assert_eq!(t.contract.stream_count(), 3);
 }
+
+#[test]
+fn extending_topup_preview_matches_state_change() {
+    let t = StreamTest::setup(3_000);
+    let id = t.open_default_stream(1_000);
+    t.set_time(500);
+
+    let preview = t.contract.topup_preview(&id, &1_000);
+    assert_eq!(preview.new_total_amount, 2_000);
+    assert_eq!(preview.new_end_time, 2_100);
+    assert_eq!(preview.rate_numerator, 1_000);
+    assert_eq!(preview.rate_denominator, 1_000);
+    assert_eq!(t.contract.get_stream(&id).end_time, 1_100);
+
+    assert_eq!(t.contract.topup_stream_extend(&id, &1_000), 2_100);
+    let stream = t.contract.get_stream(&id);
+    assert_eq!(stream.total_amount, preview.new_total_amount);
+    assert_eq!(stream.end_time, preview.new_end_time);
+}
+
+#[test]
+fn extending_topup_rejects_completed_stream() {
+    let t = StreamTest::setup(2_000);
+    let id = t.open_default_stream(1_000);
+    t.set_time(1_100);
+    assert_eq!(
+        t.contract.try_topup_stream_extend(&id, &500),
+        Err(Ok(StreamError::TopupAfterCompletion))
+    );
+}

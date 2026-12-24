@@ -29,6 +29,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "cancel_preview"
+path = "fuzz_targets/cancel_preview.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "create_streams"
 path = "fuzz_targets/create_streams.rs"
 test = false

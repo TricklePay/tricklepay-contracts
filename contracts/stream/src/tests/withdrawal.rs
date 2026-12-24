@@ -274,6 +274,24 @@ fn withdraw_many_after_topup_pays_updated_amounts_and_emits_events_in_order() {
 }
 
 #[test]
+fn withdraw_many_to_aggregates_to_destination() {
+    let t = StreamTest::setup(3_000);
+    let first = t.open_default_stream(1_000);
+    let second = t.open_default_stream(1_000);
+    let destination = Address::generate(&t.env);
+    t.set_time(600);
+
+    assert_eq!(
+        t.contract
+            .withdraw_many_to(&vec![&t.env, first, second], &destination),
+        1_000
+    );
+    assert_eq!(t.token.balance(&destination), 1_000);
+    assert_eq!(t.contract.withdrawable(&first), 0);
+    assert_eq!(t.contract.withdrawable(&second), 0);
+}
+
+#[test]
 fn withdraw_many_rejects_unknown_ids_atomically_and_requires_a_payout() {
     let t = StreamTest::setup(2_000);
     t.set_time(100);
@@ -1901,4 +1919,18 @@ fn withdraw_many_emits_one_withdrawn_event_per_paid_stream_in_order() {
         .collect();
     let expected: std::vec::Vec<_> = expected.iter().map(body).collect();
     assert_eq!(published, expected);
+}
+
+#[test]
+fn withdraw_many_rejects_an_empty_id_list_with_empty_batch() {
+    let t = StreamTest::setup(1_000);
+    t.set_time(100);
+
+    let empty: soroban_sdk::Vec<u64> = soroban_sdk::Vec::new(&t.env);
+    assert_eq!(
+        t.contract.try_withdraw_many(&empty),
+        Err(Ok(StreamError::EmptyBatch))
+    );
+    assert!(t.contract.withdrawable_many(&empty).is_empty());
+    assert!(t.contract.get_streams(&empty).is_empty());
 }

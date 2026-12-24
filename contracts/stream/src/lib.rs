@@ -34,6 +34,9 @@
 //!   - [`StreamContract::create_stream`]: Open a new token stream with schedule & cliff parameters.
 //!   - [`StreamContract::transfer_recipient`]: Reassign a stream's receiving rights to a new address.
 //!   - [`StreamContract::topup_stream`]: Deposit additional tokens into an existing active or pending stream.
+//!   - [`StreamContract::topup_stream_extend`]: Deposit additional tokens while preserving the rate by extending the end time.
+//!   - [`StreamContract::topup_preview`]: Preview an extending top-up without changing state.
+//!   - [`StreamContract::withdraw_many_to`]: Withdraw several streams to one destination.
 //!   - [`StreamContract::cancel_preview`]: Preview the settlement for a cancellation.
 //!   - [`StreamContract::withdraw`]: Pull all currently withdrawable vested tokens.
 //!   - [`StreamContract::withdraw_amount`]: Pull a specific portion of vested tokens.
@@ -72,7 +75,7 @@ mod tests;
 pub use constants::{BPS_SCALE, MAX_AMOUNT, MAX_BATCH_SIZE, MAX_REFERENCE_LENGTH};
 pub use contract::{StreamContract, StreamContractClient};
 pub use error::StreamError;
-pub use types::{Stream, StreamInput, StreamStatus};
+pub use types::{Stream, StreamInput, StreamStatus, TopupPreview};
 
 use soroban_sdk::contractmeta;
 
